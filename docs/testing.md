@@ -78,6 +78,25 @@ which trains a worker, at 47,879. Run with a window (no `--headless`), the
 New Player dialog takes `enter` for OK: a scripted click on its OK does not
 land there.
 
+## With the window
+
+Without `--headless` the run has the presenter's window (still in a
+logged-on session). `PRESENT_SHOT=out\win.bmp` with `PRESENT_SHOT_AT=100`
+writes the window's picture once, the game's frame scaled and letterboxed as
+the player sees it. `--keys` sends the presenter's keys like any other:
+`f12`, `f9`, `altenter`; `f10`, then `down` and `enter` for the menu's first
+item, the game's own menu. Its clicks go through the presenter's mapping of
+the window to the game's pixels, and what the keys change lands in
+`swgbrecomp.ini` (`scale`, `vivid`, `fullscreen`).
+
+On netlab's GPU test VM (2026-11-28), 1920x1080, the view swung over the
+explored map: softdd alone draws about 500 to 650 frames a second uncapped
+(`SWGB_FPS=0`) and holds the cap's 60; with the window, the presenter on
+WARP (the Direct3D of the VM's desktop session) holds the 60 too. Forced onto
+the passed-through Radeon (`UserGpuPreferences`) it drops to 6 to 8: the
+window is on the VM's own display, so each frame crosses adapters. On the
+CPU-only test VM, softdd's 1080p scrolling is about 7 frames a second.
+
 ## Over the LAN
 
 Two machines, each with the game, `work\Battlegrounds.exe` and disc 2

@@ -18,10 +18,23 @@ versions follow [SemVer](https://semver.org/).
   no longer finds games between machines; games are found by a LAN broadcast,
   or at `--lan-host` (`lan_host=`). The game's version check of `dplayx.dll`
   is answered by the host (sub_00477DA0).
-- `--classic`: the original game, 800x600.
+- The window is pcrecomp's shared presenter (`runtime/present`,
+  sp00nznet/pcrecomp#213; `src/runtime/window.c`): resizable and per-monitor
+  DPI aware, the picture scaled with Direct3D 11 and letterboxed; Alt+Enter
+  for borderless fullscreen, F12 the scaling, F9 vivid color, and an F10
+  settings menu whose first item is the game's own menu (its F10) and whose
+  last are the resolution (from the next game) and the LAN host. F11 stays
+  the game's clock. Once the presenter has the window, the game's own moves,
+  sizes and styles for it are ignored, and the presenter's keys are taken out
+  of the game's message loop.
+- The Xbox controller: the left stick moves the pointer, A and B click, the
+  right stick and the D-pad scroll the map; X, Y, LB and Start press keys by
+  `controller.ini` (the presenter's mapper).
+- `--classic`: the original game, 800x600, in a plain window.
 - `swgbrecomp.ini` beside the program (`[swgb] resolution=`, `lan_host=`).
-- `--keys`: `rclick:X:Y`, `hold:KEY:SECONDS`, `f11`/`f12`; `--profile`, a
-  sampling profile of the lifted code; the watchdog prints the game's state.
+- `--keys`: `rclick:X:Y`, `hold:KEY:SECONDS`, `f11`/`f12`, `altenter`, `dot`,
+  `comma`; in a scripted run the real mouse's messages are dropped. `--profile`,
+  a sampling profile of the lifted code; the watchdog prints the game's state.
 
 ### Fixed
 - The game ran a fifth fast. Drawing as fast as it could, about a thousand
@@ -38,10 +51,18 @@ versions follow [SemVer](https://semver.org/).
   log was flushed.
 - `--headless`: a game that died that way was started again by the process
   that launched it, on the visible desktop; its exit code is reported now.
+- In a window the map scrolled away: the game's edge scrolling compares the
+  pointer with its window's client and window rects, which were the window's
+  real size, not the mode's. They are the mode's now, at the origin, as the
+  game's ScreenToClient already had it.
+- `--lan-host` and `lan_host=` were never asked: they went in with
+  `SetEnvironmentVariable`, which the C runtime's `getenv` (dplay32's) does
+  not see. `_putenv_s` now, and the F10 menu's LAN host counts from the next
+  search.
 
 ### Changed
-- The window takes the shape of the game's size when it changes (the 4:3
-  menus, then a widescreen battle), keeping its height.
+- softdd's own window, and its `--scale N`, are left to `--classic`: the
+  presenter's `--scale` takes a name.
 - `--record` records at the remaster's size, the 800x600 menus scaled into
   it; it took the first frame's size, and a game at another size came out
   garbled.

@@ -15,11 +15,14 @@ swgbrecomp.ini  [swgb] resolution=  the same, kept beside the program
 swgbrecomp.exe --classic            the original game: 800x600
 ```
 
-The size is the game's drawing size. The window shows it at whatever size the
-window is; pick a size that divides your screen for the sharpest picture
-(1920x1080 on a 4K screen is a whole 2x). When the game changes size (the
-4:3 menus, then a 16:9 battle) the window takes the new shape and keeps its
-height.
+The size is the game's drawing size. The window (pcrecomp's presenter,
+`docs/building.md`) scales it to whatever size the window is and letterboxes
+it; the first window has the shape of the chosen size, so the 4:3 menus have
+bars at the sides and the battle fills it. For the sharpest picture pick a
+size that divides your screen (1920x1080 on a 4K screen is a whole 2x), or
+`--res screen` in fullscreen (Alt+Enter), where it is 1:1. The F10 menu
+changes the size from the next game: the one running keeps the layout it was
+made with.
 
 ## The game's own sizes
 
@@ -92,11 +95,11 @@ size, the interface laid out for it.
 | 2560x1080, 2560x1440, 3840x2160 | 1280x1024 | a skirmish |
 
 The scenario editor needs none of this: it lays itself out for the screen it
-is given (checked at 1920x1080).
+is given (checked at 1920x1080). The end of a game (Achievements, the
+timeline) goes back to 800x600, like the menus.
 
 ## Not yet
 
-- The end-of-game screens (the achievements, the timeline) at the
-  remaster's sizes: not looked at yet.
-- Changing the size while a game is running (the game's own Options can
-  switch between its three).
+- Changing the size while a game is running, or with the window (the game's
+  own Options can switch between its three; the F10 menu's size counts from
+  the next game).

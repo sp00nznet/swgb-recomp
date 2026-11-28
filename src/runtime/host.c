@@ -34,6 +34,8 @@
 #include "softdd_int.h"
 #include "hires.h"
 #include "dplay32.h"
+#include "present/present.h"
+#include "window.h"
 
 extern const uint32_t swgb_entry_va;  /* recomp_dispatch.c */
 
@@ -205,9 +207,13 @@ static void shim_MCIWndCreateA(void) {
 /* ---- the window ---------------------------------------------------------------
  * The game made its window for a fullscreen mode; windowed, it is told it is
  * always active (it pauses otherwise), and mouse messages are scaled from the
- * client area to the mode softdd presents. */
+ * client area to the mode softdd presents (with pcrecomp's presenter, which
+ * has the window, the presenter maps them: window.c). */
 static WNDPROC g_game_proc;
 static int g_scripted;   /* --keys (below) */
+/* The script's mouse messages carry this in wParam; in a scripted run the
+ * real mouse's are dropped (in a window it may sit on an edge and scroll). */
+#define SCRIPTED_MOUSE 0x8000
 
 static void to_game(POINT* p) {
     DD* d = softdd_dd();
@@ -227,12 +233,113 @@ static LRESULT CALLBACK host_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return DefWindowProcA(h, m, w, l);
     case WM_ERASEBKGND: return 1;
     }
-    if (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_MOUSEWHEEL && !g_scripted) {
-        POINT p = { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-        to_game(&p);
-        l = MAKELPARAM(p.x, p.y);
+    if (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_MOUSEWHEEL) {
+        if (g_scripted) {
+            if (!(w & SCRIPTED_MOUSE)) return 0;
+            w &= ~(WPARAM)SCRIPTED_MOUSE;
+        } else if (!g_present_owns_window) {
+            POINT p = { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            to_game(&p);
+            l = MAKELPARAM(p.x, p.y);
+        }
     }
     return CallWindowProcA(g_game_proc, h, m, w, l);
+}
+
+/* The settings menu's "Game menu": the key straight to the game's procedure,
+ * past the presenter's (which would take F10 for its own menu). */
+void swgb_game_key(int vk, int down) {
+    LPARAM l = 1 | (LPARAM)MapVirtualKeyA(vk, 0) << 16 | (down ? 0 : 0xC0000000u);
+    if (g_game_wnd) host_wndproc(g_game_wnd, down ? WM_SYSKEYDOWN : WM_SYSKEYUP, (WPARAM)vk, l);
+}
+
+/* Once the presenter has the game's window, its place, size and style are the
+ * player's: the game sizing it to each mode, or making it a popup (sub_0042C170),
+ * would undo them. */
+#define OWNED(h) (g_present_owns_window && (HWND)(h) == g_game_wnd)
+
+/* To the game its window is its display mode, fullscreen at the origin (as
+ * ScreenToClient and ClientToScreen have it): the client and window rects are
+ * the mode's size, whatever size the window really is. Its edge scrolling
+ * compares the pointer with them: in a smaller window the map scrolled away
+ * under a pointer past that window's "edge". */
+static int game_rect(HWND h, RECT* r) {
+    DD* d = softdd_dd();
+    if (!h || h != g_game_wnd || !d || d->w <= 0 || d->h <= 0) return 0;
+    SetRect(r, 0, 0, d->w, d->h);
+    return 1;
+}
+
+static void shim_GetClientRect(void) {    /* (hwnd, rect) */
+    HWND h = (HWND)(uintptr_t)ARG(0);
+    RECT* r = (RECT*)(uintptr_t)ARG(1);
+    g_eax = (uint32_t)(game_rect(h, r) || GetClientRect(h, r));
+    g_esp += 4 + 2 * 4;
+}
+
+static void shim_GetWindowRect(void) {    /* (hwnd, rect) */
+    HWND h = (HWND)(uintptr_t)ARG(0);
+    RECT* r = (RECT*)(uintptr_t)ARG(1);
+    g_eax = (uint32_t)(game_rect(h, r) || GetWindowRect(h, r));
+    g_esp += 4 + 2 * 4;
+}
+
+static void shim_SetWindowPos(void) {     /* (hwnd, after, x, y, cx, cy, flags) */
+    HWND h = (HWND)(uintptr_t)ARG(0);
+    BOOL r = TRUE;
+    if (!OWNED(h))
+        UNLOCKED(r = SetWindowPos(h, (HWND)(uintptr_t)ARG(1), (int)ARG(2), (int)ARG(3), (int)ARG(4), (int)ARG(5), ARG(6)));
+    g_eax = (uint32_t)r;
+    g_esp += 4 + 7 * 4;
+}
+
+static void shim_MoveWindow(void) {       /* (hwnd, x, y, w, h, repaint) */
+    HWND h = (HWND)(uintptr_t)ARG(0);
+    BOOL r = TRUE;
+    if (!OWNED(h)) UNLOCKED(r = MoveWindow(h, (int)ARG(1), (int)ARG(2), (int)ARG(3), (int)ARG(4), (BOOL)ARG(5)));
+    g_eax = (uint32_t)r;
+    g_esp += 4 + 6 * 4;
+}
+
+static void shim_SetWindowLongA(void) {   /* (hwnd, index, value) */
+    HWND h = (HWND)(uintptr_t)ARG(0);
+    int i = (int)ARG(1);
+    LONG r;
+    if (OWNED(h) && (i == GWL_STYLE || i == GWL_EXSTYLE)) r = GetWindowLongA(h, i);
+    else UNLOCKED(r = SetWindowLongA(h, i, (LONG)ARG(2)));
+    g_eax = (uint32_t)r;
+    g_esp += 4 + 3 * 4;
+}
+
+/* F9, F10, F12 and Alt+Enter are the presenter's: out of the game's own
+ * message loop (sub_004255D0, which hands each message to the game before
+ * dispatching it) and to the presenter alone. */
+static void shim_PeekMessageA(void) {     /* (msg, hwnd, min, max, remove) */
+    MSG* m = (MSG*)(uintptr_t)ARG(0);
+    HWND w = (HWND)(uintptr_t)ARG(1);
+    UINT lo = ARG(2), hi = ARG(3), rm = ARG(4);
+    BOOL r;
+    for (;;) {
+        UNLOCKED(r = PeekMessageA(m, w, lo, hi, rm));
+        if (!r || !(rm & PM_REMOVE) || !present_takes_message(m)) break;
+        UNLOCKED(DispatchMessageA(m));
+    }
+    g_eax = (uint32_t)r;
+    g_esp += 4 + 5 * 4;
+}
+
+static void shim_GetMessageA(void) {      /* (msg, hwnd, min, max) */
+    MSG* m = (MSG*)(uintptr_t)ARG(0);
+    HWND w = (HWND)(uintptr_t)ARG(1);
+    UINT lo = ARG(2), hi = ARG(3);
+    BOOL r;
+    for (;;) {
+        UNLOCKED(r = GetMessageA(m, w, lo, hi));
+        if (r <= 0 || !present_takes_message(m)) break;
+        UNLOCKED(DispatchMessageA(m));
+    }
+    g_eax = (uint32_t)r;
+    g_esp += 4 + 4 * 4;
 }
 
 static void shim_CreateWindowExA(void) {
@@ -290,7 +397,7 @@ static void shim_DirectDrawCreate(void) {
 
 /* ---- scripted input (--keys) ---------------------------------------------------
  * "SECONDS:what,..." where what is a key name (esc, enter, space, up, down,
- * left, right, tab, f1..f12, a letter or digit), "hold:KEY:SECONDS",
+ * left, right, tab, f1..f12, altenter, dot, comma, a letter or digit), "hold:KEY:SECONDS",
  * "click:X:Y", "rclick:X:Y" or "move:X:Y" (game pixels), "shot=FILE", or
  * "on:NAME" (wait for a file open). While a script runs, the real mouse is
  * not read: only the script reaches the game. */
@@ -299,6 +406,9 @@ typedef struct { DWORD at; int vk, x, y, click, move, hold; char on[64], shot[MA
 static step_t g_steps[128];
 static int g_nsteps;
 static volatile DWORD g_vk_until[256];
+static volatile BYTE g_pad_held[256];   /* window.c: the pad's arrows and buttons */
+
+void swgb_pad_hold(int vk, int on) { g_pad_held[vk & 0xFF] = (BYTE)(on != 0); }
 static volatile LONG g_cur_x = 400, g_cur_y = 300;
 
 static const struct { const char* n; int vk; } g_keynames[] = {
@@ -306,6 +416,8 @@ static const struct { const char* n; int vk; } g_keynames[] = {
     { "up", VK_UP }, { "down", VK_DOWN }, { "left", VK_LEFT }, { "right", VK_RIGHT },
     { "bksp", VK_BACK }, { "f1", VK_F1 }, { "f2", VK_F2 }, { "f3", VK_F3 }, { "f4", VK_F4 },
     { "f5", VK_F5 }, { "f6", VK_F6 }, { "f7", VK_F7 }, { "f8", VK_F8 }, { "f9", VK_F9 }, { "f10", VK_F10 }, { "f11", VK_F11 }, { "f12", VK_F12 },
+    { "altenter", 0x100 | VK_RETURN },   /* with Alt held: the presenter's fullscreen */
+    { "dot", VK_OEM_PERIOD }, { "comma", VK_OEM_COMMA },
 };
 
 static int key_by_name(const char* n) {
@@ -372,36 +484,40 @@ static DWORD WINAPI keys_thread(LPVOID unused) {
         if (st->shot[0]) { softdd_shot(st->shot); continue; }
         HWND w = g_game_wnd;
         if (st->move) {
+            int cx = st->x, cy = st->y;   /* the presenter maps client points to the game's */
+            swgb_to_client(&cx, &cy);
+            LPARAM at = MAKELPARAM(cx, cy);
             g_cur_x = st->x, g_cur_y = st->y;
-            if (w) PostMessageA(w, WM_MOUSEMOVE, 0, MAKELPARAM(st->x, st->y));
+            if (w) PostMessageA(w, WM_MOUSEMOVE, SCRIPTED_MOUSE, at);
             if (st->click) {
                 int r = st->click == 2;
                 Sleep(100);
                 g_vk_until[r ? VK_RBUTTON : VK_LBUTTON] = GetTickCount() + 150;
-                if (w) PostMessageA(w, r ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, r ? MK_RBUTTON : MK_LBUTTON, MAKELPARAM(st->x, st->y));
+                if (w) PostMessageA(w, r ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, (r ? MK_RBUTTON : MK_LBUTTON) | SCRIPTED_MOUSE, at);
                 Sleep(150);
-                if (w) PostMessageA(w, r ? WM_RBUTTONUP : WM_LBUTTONUP, 0, MAKELPARAM(st->x, st->y));
+                if (w) PostMessageA(w, r ? WM_RBUTTONUP : WM_LBUTTONUP, SCRIPTED_MOUSE, at);
             }
             printf("[keys] %.1fs %s %d,%d\n", st->at / 1000.0, st->click == 2 ? "rclick" : st->click ? "click" : "move", st->x, st->y);
         } else {
-            UINT sc = MapVirtualKeyA(st->vk, 0);
+            int vk = st->vk & 0xFF, alt = st->vk & 0x100 ? 1 << 29 : 0;
+            UINT sc = MapVirtualKeyA(vk, 0);
             {   /* keys go where the game's focus is: a text field is a real edit control */
                 GUITHREADINFO gi = { sizeof gi };
                 if (w && GetGUIThreadInfo(GetWindowThreadProcessId(w, NULL), &gi) && gi.hwndFocus) w = gi.hwndFocus;
             }
             int len = st->hold ? st->hold : 150;
-            g_vk_until[st->vk & 0xFF] = GetTickCount() + len;
+            g_vk_until[vk] = GetTickCount() + len;
             /* the game's message loop translates it: its character comes once */
-            if (w) PostMessageA(w, WM_KEYDOWN, st->vk, 1 | (sc << 16));
+            if (w) PostMessageA(w, alt ? WM_SYSKEYDOWN : WM_KEYDOWN, vk, 1 | (sc << 16) | alt);
             Sleep(len);
-            if (w) PostMessageA(w, WM_KEYUP, st->vk, 1 | (sc << 16) | 0xC0000000u);
+            if (w) PostMessageA(w, alt ? WM_SYSKEYUP : WM_KEYUP, vk, 1 | (sc << 16) | alt | 0xC0000000u);
             printf("[keys] %.1fs key %02X\n", st->at / 1000.0, st->vk);
         }
     }
     return 0;
 }
 
-static int held(int vk) { return (int)(g_vk_until[vk & 0xFF] - GetTickCount()) > 0; }
+static int held(int vk) { return g_pad_held[vk & 0xFF] || (int)(g_vk_until[vk & 0xFF] - GetTickCount()) > 0; }
 
 static void shim_GetAsyncKeyState(void) {
     int vk = (int)ARG(0);
@@ -434,7 +550,14 @@ static void shim_GetKeyboardState(void) {
 static void shim_GetCursorPos(void) {
     POINT* pt = (POINT*)(uintptr_t)ARG(0);
     if (g_scripted || !g_game_wnd) { pt->x = g_cur_x; pt->y = g_cur_y; }
-    else { GetCursorPos(pt); ScreenToClient(g_game_wnd, pt); to_game(pt); }
+    else {
+        int x, y;
+        GetCursorPos(pt);
+        ScreenToClient(g_game_wnd, pt);
+        x = pt->x, y = pt->y;
+        if (swgb_to_frame(&x, &y)) pt->x = x, pt->y = y;   /* the presenter's picture */
+        else to_game(pt);
+    }
     g_eax = TRUE;
     g_esp += 4 + 1 * 4;
 }
@@ -525,6 +648,13 @@ static native32_shim_t g_shims[] = {
     { "CoCreateInstance", shim_CoCreateInstance },
     { "LoadIconA", shim_LoadIconA },
     { "LoadCursorA", shim_LoadCursorA },
+    { "PeekMessageA", shim_PeekMessageA },
+    { "GetMessageA", shim_GetMessageA },
+    { "GetClientRect", shim_GetClientRect },
+    { "GetWindowRect", shim_GetWindowRect },
+    { "SetWindowPos", shim_SetWindowPos },
+    { "MoveWindow", shim_MoveWindow },
+    { "SetWindowLongA", shim_SetWindowLongA },
     { "GetCursorPos", shim_GetCursorPos },
     { "SetCursorPos", shim_SetCursorPos },
     { "ScreenToClient", shim_ScreenToClient },
@@ -688,8 +818,6 @@ static DWORD WINAPI watchdog(LPVOID unused) {
  *   resolution=1920x1080   the game's size; "screen": the screen's; "game": its own (Options)
  *   lan_host=192.168.1.20  where else to look for LAN games (dplay32)
  * --classic is the original game: 800x600, nothing of the remaster's size. */
-static char g_ini[MAX_PATH];
-
 static int parse_res(const char* s, int* w, int* h) {
     int a = 0, b = 0;
     if (!s || !*s || !_stricmp(s, "game")) { *w = *h = 0; return 1; }
@@ -701,16 +829,15 @@ static int parse_res(const char* s, int* w, int* h) {
 }
 
 static void settings_load(const char* res_arg, int classic) {
-    char v[64], *slash;
-    GetModuleFileNameA(NULL, g_ini, MAX_PATH);
-    if ((slash = strrchr(g_ini, '\\'))) strcpy(slash + 1, "swgbrecomp.ini");
-    GetPrivateProfileStringA("swgb", "resolution", "game", v, sizeof v, g_ini);
+    char v[64];
+    present_ini_get("swgb", "resolution", "game", v, sizeof v);   /* swgbrecomp.ini: present_title.ini */
     if (!parse_res(res_arg ? res_arg : v, &swgb_res_w, &swgb_res_h)) {
         fprintf(stderr, "resolution \"%s\": 800x600, 1024x720 to 4096x4096, screen or game\n", res_arg ? res_arg : v);
         swgb_res_w = swgb_res_h = 0;
     }
-    if (GetPrivateProfileStringA("swgb", "lan_host", "", v, sizeof v, g_ini) && !GetEnvironmentVariableA("PCRECOMP_DPLAY_HOST", NULL, 0))
-        SetEnvironmentVariableA("PCRECOMP_DPLAY_HOST", v);
+    /* dplay32 reads it with getenv, which SetEnvironmentVariable doesn't reach */
+    if (present_ini_get("swgb", "lan_host", "", v, sizeof v) && !getenv("PCRECOMP_DPLAY_HOST"))
+        _putenv_s("PCRECOMP_DPLAY_HOST", v);
     if (classic) swgb_res_w = 800, swgb_res_h = 600;
     if (swgb_res_w) printf("  resolution: %dx%d%s\n", swgb_res_w, swgb_res_h, classic ? " (--classic)" : "");
 }
@@ -737,9 +864,11 @@ int main(int argc, char** argv) {
             }
             g_hide = !GetEnvironmentVariableA("NATIVE32_HEADLESS", NULL, 0);
         }
+    present_load_settings();   /* the presenter's [swgb] keys; its flags below */
     for (int i = 1; i < argc; i++) {
         int n = recomp_trace_arg(argc, argv, i);
         if (n) { i += n - 1; continue; }
+        if (present_arg(argc, argv, &i)) continue;
         if (!strcmp(argv[i], "--run")) run = 1;
         else if (!strcmp(argv[i], "--sound")) sound = 1;
         else if (!strcmp(argv[i], "--headless")) g_headless = softdd_headless = 1;
@@ -749,12 +878,11 @@ int main(int argc, char** argv) {
             softdd_record = rec;
         }
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) softdd_stop_after = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--scale") && i + 1 < argc) softdd_scale = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--files")) g_log_files = 1;
         else if (!strcmp(argv[i], "--profile")) g_prof_on = 1;
         else if (!strcmp(argv[i], "--res") && i + 1 < argc) res_arg = argv[++i];
         else if (!strcmp(argv[i], "--classic")) classic = 1;
-        else if (!strcmp(argv[i], "--lan-host") && i + 1 < argc) SetEnvironmentVariableA("PCRECOMP_DPLAY_HOST", argv[++i]);
+        else if (!strcmp(argv[i], "--lan-host") && i + 1 < argc) _putenv_s("PCRECOMP_DPLAY_HOST", argv[++i]);   /* dplay32's getenv */
         else if (!strcmp(argv[i], "--shot") && i + 2 < argc && g_shots < 16) {
             g_shot_s[g_shots] = strtoul(argv[++i], NULL, 0);
             GetFullPathNameA(argv[++i], MAX_PATH, g_shot_file[g_shots++], NULL);
@@ -769,6 +897,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--native-trace")) native32_trace_native = 1;
         else {
             printf("usage: swgbrecomp [--run] [--res WxH|screen|game] [--classic] [--lan-host ADDR]\n"
+                   "                  [--scale sharp|smooth|crt|nearest|integer] [--look natural|vivid]\n"
+                   "                  [--fullscreen|--windowed] [--vsync 0|1] [--gdi] [--no-pad]\n"
                    "                  [--headless] [--record out.mp4] [--frames N] [--sound]\n"
                    "                  [--shot S file.bmp] [--keys SCRIPT] [--watchdog S] [--files] [--profile]\n"
                    "                  [--exe work\\Battlegrounds.exe] [--game game] [--cd E]\n"
@@ -777,7 +907,11 @@ int main(int argc, char** argv) {
             return argv[i][1] == 'h' || argv[i][2] == 'h' ? 0 : 1;
         }
     }
+    /* The window is pcrecomp's presenter's (window.c), except headless and in
+     * --classic; per-monitor DPI aware first, so "screen" is in real pixels. */
+    if (!classic) present_dpi_aware();
     settings_load(res_arg, classic);
+    if (run && !g_headless && !classic) swgb_window_start();
     GetFullPathNameA(exe, MAX_PATH, exe_full, NULL);
     GetFullPathNameA(game, MAX_PATH, game_full, NULL);
     cd_pick(cd);

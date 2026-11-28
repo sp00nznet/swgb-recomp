@@ -1,10 +1,8 @@
 # Roadmap
 
 ## Next
-- **pcrecomp's shared presenter** (the window, F10 settings, F11 fullscreen,
-  F12 scaling, the pad) once it is in pcrecomp main; the resolution and the
-  LAN host in its F10 menu.
-- The end-of-game screens at the remaster's sizes (not looked at yet).
+- The Xbox controller with a real pad: mapped (`src/runtime/window.c`), not
+  tried, as netlab has none.
 - A resolution that follows the window, changed while a game runs.
 - The minimap shows the units and buildings but not the explored terrain
   (so since 0.1.0, at every size).

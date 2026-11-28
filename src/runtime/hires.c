@@ -68,8 +68,18 @@ int swgb_res_valid(int w, int h) {
     return (w == 800 && h == 600) || (w >= 1024 && h >= 720 && w <= 4096 && h <= 4096);
 }
 
+/* A size chosen in the F10 menu (window.c) waits for the next game: the one
+ * running stays laid out for its own. */
+static int g_next_w = -1, g_next_h;
+void swgb_res_next(int w, int h) { g_next_w = w, g_next_h = h; }
+void swgb_res_chosen(int* w, int* h) {
+    *w = g_next_w >= 0 ? g_next_w : swgb_res_w;
+    *h = g_next_w >= 0 ? g_next_h : swgb_res_h;
+}
+
 /* sub_0042C0C0, as it reads the size to enter: w, h are its eax, esi. */
 void swgb_game_res(uint32_t* w, uint32_t* h) {
+    if (g_next_w >= 0) swgb_res_w = g_next_w, swgb_res_h = g_next_h, g_next_w = -1;
     if (!swgb_res_w) return;
     *w = (uint32_t)swgb_res_w;
     *h = (uint32_t)swgb_res_h;

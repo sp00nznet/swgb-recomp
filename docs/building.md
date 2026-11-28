@@ -5,7 +5,7 @@ already done, and logs everything to `setup.log`. It clones pcrecomp main if it 
 carries the toolkit work this game needs (MSVC `__try/__except`,
 frame-pointer-omitted C++ frames, throws from a statically linked CRT,
 `VirtualQuery` on lifted images, the headless desktop, the DirectPlay over
-TCP).
+TCP, the shared presenter).
 
 Linux and macOS: not yet. The host runs the lifted game inside a 32-bit
 Windows process against the real Windows DLLs (pcrecomp `native32`), and the
@@ -54,8 +54,9 @@ with C++" (CMake and Ninja come with it); ffmpeg on `PATH` for `--record`.
 
 Trip-ups: a different build of `Battlegrounds.exe` is refused by `run_lift.py`
 by its PE timestamp; an older pcrecomp checkout lacks the EH support
-(`AttributeError: module 'eh32' has no attribute 'frame'`) or the DirectPlay
-(`runtime/native32/dplay32.c` not found): pull it.
+(`AttributeError: module 'eh32' has no attribute 'frame'`), the DirectPlay
+(`runtime/native32/dplay32.c` not found) or the presenter (CMake: "has no
+runtime/present"): pull it.
 
 ## The command line
 
@@ -64,6 +65,7 @@ build\swgbrecomp.exe --run --res 1920x1080                    the game at 1920x1
 build\swgbrecomp.exe --run --classic                          the original game: 800x600
 build\swgbrecomp.exe --run --lan-host 192.168.1.20            look for LAN games there too (docs/multiplayer.md)
 build\swgbrecomp.exe --run                                    windowed, with sound
+build\swgbrecomp.exe --run --fullscreen --scale integer       borderless fullscreen, whole pixels
 build\swgbrecomp.exe --run --headless --record out.mp4        no window, record the frames
 build\swgbrecomp.exe --run --headless --shot 20 menu.bmp      save the frame after 20 s
 build\swgbrecomp.exe --run --keys "10:move:330:240,11:click:330:240"   scripted mouse and keys
@@ -76,13 +78,50 @@ py -3 tools\conformance.py                                    the milestones, PA
 exception and where it lands. `SWGB_FPS=N` holds the game to N frames a
 second (60; 0 for as fast as it can, where its clock runs fast).
 
+## The window
+
+The window is pcrecomp's shared presenter (pcrecomp `runtime/present`, its
+`docs/PRESENT.md`): softdd hands it each frame, and it takes the game's own
+window over at the first (`src/runtime/window.c`). Resizable and per-monitor
+DPI aware; the picture is scaled with Direct3D 11 (WARP without a GPU, GDI
+without Direct3D) and letterboxed, and the mouse is mapped back to the game's
+pixels.
+
+| Key | |
+|---|---|
+| Alt+Enter | borderless fullscreen on the window's monitor, and back |
+| F12 | scaling: sharp-bilinear, smooth, CRT, nearest, integer |
+| F9 | color: natural or vivid |
+| F10, a right-click on the bars | the settings menu: the game's own menu (its F10) first, then the presenter's, then the resolution and the LAN host |
+| F11 | the game's own: its clock |
+
+The presenter's flags: `--scale NAME`, `--look natural|vivid`,
+`--fullscreen`, `--windowed`, `--vsync 0|1`, `--gdi` (no Direct3D),
+`--no-pad`. `--headless` and `--classic` leave it out: softdd draws into a
+plain window as before (`--classic`) or nowhere (`--headless`).
+`PRESENT_SHOT=file.bmp` (and `PRESENT_SHOT_AT=seconds`) writes the window's
+picture once.
+
+The Xbox controller, read while the window is in front: the left stick is the
+pointer (Windows' own, so the mouse and the pad share it), A and B the left
+and right buttons, the right stick and the D-pad scroll the map. The other
+buttons press keys, set in `controller.ini` beside the program (written on the
+first run): X `.` (the next idle worker), Y `,` (the next idle soldier), LB `H`
+(the command center), Start Esc. The F10 menu turns the pad off and opens
+`controller.ini`.
+
+## Settings
+
 `swgbrecomp.ini`, beside the program, keeps settings between runs; the
-command line wins over it:
+command line wins over it, and the F10 menu writes it:
 
 ```ini
 [swgb]
 resolution=1920x1080      ; or screen (the screen's size), or game (Options, Screen Size)
 lan_host=192.168.1.20     ; where else to look for LAN games
+scale=sharp               ; the presenter's: scale, vivid, fullscreen, vsync,
+vivid=0                   ; window (its last place), controller (the pad)
+fullscreen=0
 ```
 
 ## Build options
@@ -95,6 +134,6 @@ generated C unoptimized, much faster; the default is `/O1`. On a
 lands the build in `build-farm\`.
 
 Layout: `run_lift.py` (lift driver), `src/runtime/` (host, `softdd`
-DirectDraw, `hires` sizes, the deflate decoder), `tools/` (setup, the update unpacker, the
+DirectDraw, `hires` sizes, `window` on the presenter, the deflate decoder), `tools/` (setup, the update unpacker, the
 conformance harness), `third_party/miniz` (MIT, see `NOTICE`), and the
 gitignored `game/`, `cd/`, `work/` and `src/recomp/gen/`.

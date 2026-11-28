@@ -114,12 +114,14 @@ if (-not (Test-Path (Join-Path $Toolkit 'tools\lift\lift32.py'))) {
 }
 # What this game needs from the toolkit, each by a line it adds: MSVC
 # exception frames, the extent walk's seeds (run_lift.py uses both), the
-# headless desktop and the DirectPlay for LAN games, all in pcrecomp main.
+# headless desktop, the DirectPlay for LAN games and the shared presenter,
+# all in pcrecomp main.
 $need = @(
   @('MSVC exception frames (eh32.frame)', 'tools\lift\eh32.py', 'def frame('),
   @('the extent walk with seeds (generate.py)', 'tools\lift\generate.py', 'seeds=()'),
   @('the headless desktop', 'runtime\native32\native32.c', 'native32_headless'),
-  @('the DirectPlay (dplay32)', 'runtime\native32\dplay32.c', 'dplay32_create_iid'))
+  @('the DirectPlay (dplay32)', 'runtime\native32\dplay32.c', 'dplay32_create_iid'),
+  @('the shared presenter (runtime/present)', 'cmake\pcrecomp_present.cmake', 'function(pcrecomp_present'))
 function Missing { @($need | Where-Object {
   $f = Join-Path $Toolkit $_[1]
   -not ((Test-Path $f) -and (Select-String -Path $f -Pattern $_[2] -SimpleMatch -Quiet)) } | ForEach-Object { $_[0] }) }

@@ -23,12 +23,22 @@ its house style: layout, command line, conformance harness, headless mode.
 - **LAN multiplayer**: games found and played between machines on the LAN,
   on pcrecomp's own DirectPlay over TCP, with nothing to install
   ([multiplayer.md](docs/multiplayer.md)).
-- **Options**: `swgbrecomp.ini` beside the program, or the command line:
-  the resolution (`--res 1920x1080`, or `--res screen` for the screen's own),
-  where else to look for LAN games (`--lan-host`). An F10 menu for them
-  comes with pcrecomp's shared presenter ([ROADMAP.md](ROADMAP.md)).
+- **The window**: pcrecomp's shared presenter. Resizable, the picture scaled
+  on the GPU (Direct3D 11; WARP or GDI without one) and letterboxed; Alt+Enter
+  for borderless fullscreen, F12 for the scaling (sharp, smooth, CRT, nearest,
+  integer), F9 for vivid color, F10 for the settings menu. F11 stays the
+  game's own clock, and the game's own menu is the F10 menu's first item.
+- **Xbox controller**: the left stick is the pointer, A and B the mouse
+  buttons, the right stick and the D-pad scroll the map; X, Y, LB and Start
+  are keys, set in `controller.ini`.
+- **Options**: the F10 menu (the resolution, the LAN host), `swgbrecomp.ini`
+  beside the program, or the command line (`--res 1920x1080` or `--res
+  screen`, `--lan-host`, the presenter's `--scale`, `--fullscreen`...).
+- **The game's own speed**: drawn as fast as it could, the game ran a fifth
+  fast; it is held to 60 frames a second, as a display held it.
 
-`--classic` gives the original game: 800x600, the size the game shipped with.
+`--classic` gives the original game: 800x600, the size it shipped with, in a
+plain window.
 
 ## Getting Started
 
@@ -77,6 +87,8 @@ played to a finish.
 | Main menu | **runs**: drawn, mouse hover highlights and help text, Exit works |
 | Single Player / skirmish | **runs**: New Player dialog (a name typed into its edit control), Single Player, Standard Game, Start Game, and the map: buildings, units, selection, training, scrolling, the minimap |
 | Resolution | **800x600, 1024x768, 1280x1024** (the game's own; the last two crashed) and **any size from 1024x720 up**, widescreen included, with more of the map on screen ([docs/hires.md](docs/hires.md)) |
+| Window | **pcrecomp's presenter**: resizable, scaled on the GPU, Alt+Enter, F12, F9, the F10 menu with the resolution and the LAN host ([docs/building.md](docs/building.md)) |
+| Xbox controller | mapped: the stick is the pointer, A and B click; not tried with a real pad |
 | LAN multiplayer | **runs**: two machines find, join and play the same skirmish on pcrecomp's DirectPlay over TCP ([docs/multiplayer.md](docs/multiplayer.md)) |
 | Campaign | not tried yet |
 | Sound | DirectSound and the mixer are the real ones; test runs are muted |

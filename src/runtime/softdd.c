@@ -29,6 +29,7 @@
 #define CINTERFACE
 #include <windows.h>
 #include <mmsystem.h>
+#include <float.h>
 #include <ddraw.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,9 +38,10 @@
 #include "softdd.h"
 #include "softdd_int.h"
 #include "hires.h"
+#include "present/present.h"
 
 int         softdd_headless;
-int         softdd_scale = 0;   /* --scale N; 0: fit the screen */
+int         softdd_presenter;   /* pcrecomp's presenter has the window (window.c) */
 const char* softdd_record;               /* --record out.mp4, or NULL */
 int         softdd_stop_after;           /* --frames N: exit after N presents */
 volatile LONG softdd_frames;
@@ -289,6 +291,27 @@ static void pace(void) {
     next.QuadPart = (ahead > 0 ? next.QuadPart : t.QuadPart) + f.QuadPart / hz;
 }
 
+/* To pcrecomp's presenter (window.c): the game's window taken over at the
+ * first frame, the picture scaled on the GPU. 0 if it drew nothing. */
+static int show(Surf* s) {
+    static uint32_t pal[256];
+    PALETTEENTRY* e = screen_palette();
+    if (s->bpp == 8)
+        for (int i = 0; i < 256; i++)
+            pal[i] = e ? (uint32_t)e[i].peRed << 16 | (uint32_t)e[i].peGreen << 8 | e[i].peBlue : (uint32_t)i * 0x010101u;
+    present_frame f = { s->bits, s->w, s->h, s->bpp, s->pitch, pal, 0, 0 };
+    /* The game's floating point is the game's: whatever Direct3D leaves in the
+     * x87 and SSE control words is put back. */
+    unsigned int fp = _control87(0, 0);
+    int r = present_show(g_dd->hwnd, &f);
+    if (_control87(0, 0) != fp) {
+        static int said;
+        if (!said++) fprintf(stderr, "[softdd] the presenter changed the FPU control word: %08X -> %08X, put back\n", fp, _control87(0, 0));
+        _control87(fp, 0xFFFFFFFFu);
+    }
+    return r;
+}
+
 static void present(Surf* s) {
     pace();
     LONG n = InterlockedIncrement(&softdd_frames);
@@ -300,7 +323,7 @@ static void present(Surf* s) {
         if (!g_rec) record_open(s->w, s->h);
         record_frame(s);
     }
-    if (!softdd_headless && g_dd && g_dd->hwnd) {
+    if (!softdd_headless && g_dd && g_dd->hwnd && !(softdd_presenter && show(s))) {
         RECT rc;
         HDC dc = GetDC(g_dd->hwnd);
         GetClientRect(g_dd->hwnd, &rc);
@@ -323,30 +346,16 @@ static void maybe_present(Surf* s) {
 }
 
 /* The game's window was made for a fullscreen mode: a popup, sized by the
- * mode change. Windowed, it gets a caption and a client area of the mode
- * times --scale. */
+ * mode change. Windowed without the presenter (--classic), it gets a caption
+ * and a client area of 85% of the screen's height, once; with the presenter
+ * the window is the presenter's. */
 static void fit_window(DD* d) {
     static int placed;
-    RECT wa, rc;
-    if (softdd_headless || !d->hwnd || !d->w) return;
-    SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
-    if (placed) {
-        /* After that the window is the player's to size; a mode of another
-         * shape (a widescreen battle after the 4:3 menus) keeps its height
-         * and takes the mode's shape, within the screen. */
-        if (!GetClientRect(d->hwnd, &rc) || rc.bottom <= 0 || IsZoomed(d->hwnd)) return;
-        int ch = rc.bottom, cw = ch * d->w / d->h, room = (wa.right - wa.left) * 95 / 100;
-        if (cw > room) cw = room, ch = cw * d->h / d->w;
-        if (abs(cw - rc.right) <= 1 && ch == rc.bottom) return;
-        RECT r = { 0, 0, cw, ch };
-        AdjustWindowRect(&r, (DWORD)GetWindowLongA(d->hwnd, GWL_STYLE), FALSE);
-        SetWindowPos(d->hwnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        fprintf(stderr, "[softdd] the window takes the mode's shape: %dx%d\n", cw, ch);
-        return;
-    }
+    RECT wa;
+    if (softdd_headless || softdd_presenter || !d->hwnd || !d->w || placed) return;
     placed = 1;
-    /* --scale N: N times the mode; otherwise 85% of the screen height, at 4:3 */
-    int ch = softdd_scale > 0 ? d->h * softdd_scale : (wa.bottom - wa.top) * 85 / 100;
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
+    int ch = (wa.bottom - wa.top) * 85 / 100;
     if (ch < d->h) ch = d->h;
     RECT r = { 0, 0, ch * d->w / d->h, ch };
     DWORD style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;

@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 extern int         softdd_headless;      /* present nowhere but --record */
-extern int         softdd_scale;         /* windowed client = mode x scale */
+extern int         softdd_presenter;     /* the window is pcrecomp's presenter's */
 extern const char* softdd_record;        /* mp4 path, or NULL */
 extern int         softdd_stop_after;    /* exit after N presents, 0 = never */
 extern volatile long softdd_frames;
