@@ -588,6 +588,11 @@ static HRESULT WINAPI s_GetColorKey(IDirectDrawSurface* This, DWORD f, LPDDCOLOR
 static HRESULT WINAPI s_GetDC(IDirectDrawSurface* This, HDC* out) {
     if (!SELF->hdc) SELF->hdc = CreateCompatibleDC(NULL);
     SelectObject(SELF->hdc, SELF->hbm);
+    /* A DIB keeps the colors it had when created, often before the menu
+     * palette was installed. Give GDI the same table as the presenter when
+     * it maps text colors to indices on the 8-bit drawing surface. */
+    if (SELF->bpp == 8)
+        SetDIBColorTable(SELF->hdc, 0, 256, bmi8(SELF->w, SELF->h)->bmiColors);
     *out = SELF->hdc;
     return DD_OK;
 }

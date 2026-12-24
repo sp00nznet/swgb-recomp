@@ -12,11 +12,14 @@
 #   -PlayDisc <disc 2: drive, .iso or .cue>                    skip the question
 #   -PatchExe <BGUpdate1_1.exe>                                skip the question
 #   -Yes                                                       answer yes to every install question
+#   -CloneCampaigns -GameDir <installed folder> -OutputDir <new folder>
+#        build the expansion separately, without applying a base game update
 #
 # The toolkit is ..\pcrecomp (PCRECOMP overrides it). Under recomp-launcher
 # (RECOMP_LAUNCHER=1) it never waits for Enter, and exit code 0 means the
 # shortcut is there.
-param([switch]$Force, [switch]$Yes, [Alias('Game')][string]$GameDir = "", [string]$PlayDisc = "", [string]$PatchExe = "")
+param([switch]$Force, [switch]$Yes, [Alias('Game')][string]$GameDir = "", [string]$PlayDisc = "", [string]$PatchExe = "",
+      [switch]$CloneCampaigns, [string]$OutputDir = "")
 $Game = $GameDir
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +28,14 @@ $Toolkit = $env:PCRECOMP
 if (-not $Toolkit) { $Toolkit = Join-Path (Split-Path -Parent $Root) 'pcrecomp' }
 $env:PCRECOMP = $Toolkit   # run_lift.py reads it too
 $Log = Join-Path $Root 'setup.log'
+if ($CloneCampaigns) {
+  if (-not $GameDir -or -not $OutputDir -or $PatchExe -or $PlayDisc) {
+    throw 'Use -CloneCampaigns -GameDir <installed Game folder> -OutputDir <separate directory>. Mount your own play disc before playing.'
+  }
+  $Game = (Resolve-Path -LiteralPath $GameDir).Path
+  $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
+} elseif ($OutputDir) { throw '-OutputDir requires -CloneCampaigns.' }
+elseif ($env:SWGB_CC_ROOT) { throw 'Clear SWGB_CC_ROOT before running base game setup.' }
 Set-Location $Root
 function Log($t) { Add-Content -Path $Log -Value $t -Encoding UTF8 }
 Log "==== setup $(Get-Date -Format s)"
@@ -62,7 +73,11 @@ function Run($what, [string[]]$cmd) {
 
 if ($env:RECOMP_LAUNCHER -ne '1') { Clear-Host }
 Say "Star Wars: Galactic Battlegrounds: static recompilation setup" 'White'
-Say "You need your own copy: the game installed from its US disc 1, disc 2 (or an .iso/.cue of it), LucasArts' BGUpdate1_1.exe if the install is v1.0, and about 8 GB free."
+if ($CloneCampaigns) {
+  Say "Building Clone Campaigns v1.1 from your installed copy in a separate directory."
+} else {
+  Say "You need your own copy: the game installed from its US disc 1, disc 2 (or an .iso/.cue of it), LucasArts' BGUpdate1_1.exe if the install is v1.0, and about 8 GB free."
+}
 
 # ---------------------------------------------------------------- tools
 Step 1 "Checking the tools"
@@ -160,6 +175,46 @@ if (-not (Find-VS)) {
   if (-not (Find-VS)) { Fail "the Build Tools did not install. Install Visual Studio 2022 with 'Desktop development with C++' yourself." }
 }
 Say "  C compiler: $(Find-VS)"
+
+if ($CloneCampaigns) {
+  Step 2 "Checking your installation and staging a private working copy"
+  Run "Preparing Clone Campaigns" ($pyargs + @('tools\stage_cc.py', $Game, $OutputDir))
+  $WorkDir = Join-Path $OutputDir 'work'
+  $Catalog = Join-Path $WorkDir 'functions.json'
+  $Image = Join-Path $WorkDir 'battlegrounds_x1.exe'
+  Step 3 "Cataloging battlegrounds_x1.exe"
+  if ($Force -or -not (Test-Path -LiteralPath $Catalog)) {
+    Run "Building expansion catalog" ($pyargs + @((Join-Path $Toolkit 'tools\disasm\disasm32.py'), $Image, '-o', "$Catalog.tmp"))
+    Move-Item -LiteralPath "$Catalog.tmp" -Destination $Catalog -Force
+  }
+  Step 4 "Recompiling Clone Campaigns to C"
+  Run "Lifting" ($pyargs + @('run_lift.py', '--cc', '--root', $OutputDir, '--all'))
+  Step 5 "Building swgbccrecomp.exe"
+  $Build = Join-Path $OutputDir 'build'
+  $OldBuild, $OldRoot = $env:BUILD_DIR, $env:SWGB_CC_ROOT
+  try {
+    $env:BUILD_DIR = $Build
+    $env:SWGB_CC_ROOT = $OutputDir
+    Run "Compiling" @('cmd', '/d', '/c', 'build.cmd')
+  } finally {
+    $env:BUILD_DIR, $env:SWGB_CC_ROOT = $OldBuild, $OldRoot
+  }
+  $Target = Join-Path $Build 'swgbccrecomp.exe'
+  if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) { Fail "Missing $Target" }
+  Step 6 "Making the Clone Campaigns shortcut"
+  $lnk = Join-Path $OutputDir 'Clone Campaigns.lnk'
+  $sh = New-Object -ComObject WScript.Shell
+  $shortcut = $sh.CreateShortcut($lnk)
+  $shortcut.TargetPath = $Target
+  $shortcut.Arguments = '--run'
+  $shortcut.WorkingDirectory = $OutputDir
+  $shortcut.IconLocation = (Join-Path $OutputDir 'game\battlegrounds_x1.exe') + ',0'
+  $shortcut.Save()
+  if (-not (Test-Path -LiteralPath $lnk -PathType Leaf)) { Fail "The shortcut was not made." }
+  Say "Done. Use $lnk and mount your play disc if required." 'Green'
+  Pause-End
+  exit 0
+}
 
 # ---------------------------------------------------------------- the game
 Step 2 "Copying your copy of Galactic Battlegrounds into game\"

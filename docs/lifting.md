@@ -73,6 +73,31 @@ The first frame of a map died with `ITAIL: unresolved VA 0x00646465 from
 addresses (`jmp [eax*4 + 0x0064D440]` and others, 0x0064C300-0x0064E780).
 The 44 targets that were not functions are seeds in `run_lift.py`.
 
+## Functions the catalog drops
+
+Telling a worker to move while it was building ended the game: `ICALL:
+unresolved VA 0x005648A0 from 0x00406E20`, then a null read. `0x005648A0` is
+the Build action's move order, and only a vtable slot (`0x0066100C`) names
+it. It sits right behind another function's switch tables. disasm32 decodes
+the table bytes as code, and that body runs on over the function, so the
+slot seems to point into the middle of a body and gets no entry. The lift
+reports no error. Clone Campaigns loses the Trade action's update the same
+way (`0x00571380`, slot `0x00664E64`).
+
+`run_lift.py` seeds what the catalog drops, checked against pcrecomp
+`5c61db4`:
+
+| | Base game | Clone Campaigns |
+|---|---:|---:|
+| Vtable slots | 3 | 2 |
+| zlib's callbacks, stored in a `z_stream` | 16 | 10 |
+
+Michael4d45 found both lists by classifying every code pointer in the two
+games ([write-up](https://github.com/Michael4d45/swgb-recomp/blob/main/docs/lifting.md#pointers-the-catalog-dropped)).
+A second scan, written separately, found the same functions.
+[testing.md](testing.md#a-builder-told-to-move) has a run that shows the
+first one.
+
 ## The CD letter
 
 The game stores the play disc's letter in `CDPath` (HKLM, virtualised to
@@ -80,4 +105,6 @@ HKCU's VirtualStore) the first time it finds it, and checks only that
 letter afterwards ("You must insert a game CD"). The host finds the real
 drive with disc 2 in it (`CD_DRIVE`, `--cd E`, or the first CD-ROM drive with
 `Game\Avi`) and stores that letter in `CDPath` before the game starts, so a
-disc image mounted on a new letter still passes.
+disc image mounted on a new letter still passes. Clone Campaigns looks for
+`gamedata\game\battlegrounds_x1.exe` on every CD-ROM drive, so for the
+expansion the host looks for that file.

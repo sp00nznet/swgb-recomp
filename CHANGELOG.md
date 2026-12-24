@@ -6,6 +6,8 @@ versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Opt-in Windows build for Clone Campaigns v1.1, with a separate working
+  copy, executable, configuration and [headless checks](docs/testing.md#clone-campaigns).
 - High resolution and widescreen (`docs/hires.md`): any size from 1024x720
   to 4096x4096 (`--res WxH`, `--res screen`, or `resolution=` in
   `swgbrecomp.ini`), more of the map on screen. The game lays out and draws
@@ -37,6 +39,13 @@ versions follow [SemVer](https://semver.org/).
   a sampling profile of the lifted code; the watchdog prints the game's state.
 
 ### Fixed
+- Telling a worker to move while it was building ended the game at
+  `unresolved VA 0x005648A0`. The catalog drops functions that sit behind a
+  switch's tables; `run_lift.py` seeds 19 of them now, and 12 in Clone
+  Campaigns ([docs/lifting.md](docs/lifting.md#functions-the-catalog-drops)).
+  Found by Michael4d45.
+- The software DirectDraw surface now gives GDI the current palette when
+  drawing text. This restores the light labels on the expansion's menus.
 - The game ran a fifth fast. Drawing as fast as it could, about a thousand
   frames a second, its clock gained: 1.81 game seconds a second at Normal,
   where the game means 1.5. The software DirectDraw now holds it to 60 frames

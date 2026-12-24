@@ -10,6 +10,11 @@ Built on the [pcrecomp](https://github.com/sp00nznet/pcrecomp) toolchain, on
 its `main` branch, and following
 its house style: layout, command line, conformance harness, headless mode.
 
+**Clone Campaigns** has a [separate Windows build](docs/building.md#clone-campaigns)
+for an installed copy with `battlegrounds_x1.exe` v1.1. It uses the game's
+own resolutions. The remaster features and setup below describe the base
+game, which remains the default.
+
 ![The main menu, drawn by the recompiled game](docs/screenshots/main-menu.png)
 
 ## What the remaster adds

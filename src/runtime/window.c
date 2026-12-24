@@ -70,6 +70,7 @@ int swgb_to_client(int* x, int* y) {   /* the game's point -> a client point tha
 /* ---- the F10 menu: the game's items ------------------------------------- */
 
 enum { ID_RES = 0x100, ID_LAN = 0x180 };
+#ifndef SWGB_CC
 static const int k_sizes[][2] = {
     { 0, 0 },           /* the game's own (Options, Screen Size) */
     { 1024, 768 }, { 1280, 1024 }, { 1366, 768 }, { 1600, 900 }, { 1920, 1080 },
@@ -82,11 +83,14 @@ static void size_of(int i, int* w, int* h) {
     *w = k_sizes[i][0], *h = k_sizes[i][1];
     if (*w < 0) *w = GetSystemMetrics(SM_CXSCREEN), *h = GetSystemMetrics(SM_CYSCREEN);
 }
+#endif
 
 static void swgb_menu(void* mv) {
-    HMENU m = (HMENU)mv, res = CreatePopupMenu();
-    int cw, ch;
+    HMENU m = (HMENU)mv;
     char label[96];
+#ifndef SWGB_CC
+    HMENU res = CreatePopupMenu();
+    int cw, ch;
     swgb_res_chosen(&cw, &ch);
     for (int i = 0; i < NSIZES; i++) {
         int w, h;
@@ -98,6 +102,7 @@ static void swgb_menu(void* mv) {
         AppendMenuA(res, MF_STRING | (w == cw && h == ch ? MF_CHECKED : 0), ID_RES + i, label);
     }
     AppendMenuA(m, MF_POPUP, (UINT_PTR)res, "Resolution (from the next game)");
+#endif
     const char* host = getenv("PCRECOMP_DPLAY_HOST");
     snprintf(label, sizeof label, "LAN host: %s...", host && *host ? host : "the LAN only");
     AppendMenuA(m, MF_STRING, ID_LAN, label);
@@ -155,6 +160,7 @@ static int ask_lan_host(void) {
 }
 
 static void swgb_command(int id) {
+#ifndef SWGB_CC
     if (id >= ID_RES && id < ID_RES + NSIZES) {
         int w, h;
         char v[32];
@@ -165,7 +171,10 @@ static void swgb_command(int id) {
         swgb_res_next(w, h);
         present_ini_set("swgb", "resolution", v);
         fprintf(stderr, "[window] resolution %s, from the next game\n", v);
-    } else if (id == ID_LAN && ask_lan_host()) {
+        return;
+    }
+#endif
+    if (id == ID_LAN && ask_lan_host()) {
         _putenv_s("PCRECOMP_DPLAY_HOST", g_answer);   /* dplay32 reads it at each search */
         present_ini_set("swgb", "lan_host", g_answer);
         fprintf(stderr, "[window] LAN host \"%s\"\n", g_answer);
@@ -179,8 +188,13 @@ static void swgb_key(int sc, int down) {
 }
 
 present_hooks present_title = {
+#ifdef SWGB_CC
+    .name = "Star Wars Galactic Battlegrounds: Clone Campaigns (recompiled)",
+    .ini = "swgbccrecomp.ini",
+#else
     .name = "Star Wars Galactic Battlegrounds (recompiled)",
     .ini = "swgbrecomp.ini",        /* the host's settings too, whatever the program's name */
+#endif
     .section = "swgb",
     .scale = PRESENT_SHARP,
     .game_keys = PRESENT_KEY_F11,   /* the game's clock */
@@ -294,9 +308,11 @@ static void pad_tick(const uint8_t* bits, int w, int h, int pitch, long frame) {
  * after present_dpi_aware). The first window takes the shape of the size the
  * game will play at. */
 void swgb_window_start(void) {
+#ifndef SWGB_CC
     int w, h;
     swgb_res_chosen(&w, &h);
     if (w > 0 && h > 0) present_title.shape_w = w, present_title.shape_h = h;
+#endif
     present_pad_keys(k_pad_ini);
     softdd_on_present = pad_tick;
     softdd_presenter = 1;

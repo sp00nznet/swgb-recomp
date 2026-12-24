@@ -29,6 +29,7 @@
 #include <windowsx.h>
 
 #include "native32.h"
+#include "recomp_funcs.h"
 #include "recomp_trace.h"
 #include "softdd.h"
 #include "softdd_int.h"
@@ -38,6 +39,33 @@
 #include "window.h"
 
 extern const uint32_t swgb_entry_va;  /* recomp_dispatch.c */
+
+/* One dispatch table per executable. The original, unmarked lifts are base only. */
+#ifdef SWGB_CC
+#if !defined(SWGB_LIFT_CC) || SWGB_LIFT_CC != 1
+#error Clone Campaigns requires a Clone Campaigns lift
+#endif
+#define GUEST_EXE "battlegrounds_x1.exe"
+#define GUEST_STAMP 0x3CF57142u
+#define GUEST_ENTRY 0x00636601u
+#define HOST_NAME "swgbccrecomp"
+#define GAME_TITLE "Galactic Battlegrounds: Clone Campaigns"
+#define GAME_KEY "Star Wars Galactic Battlegrounds: Clone Campaigns"
+#define GAME_OBJECT 0x006A3684u
+#define CD_PROBE "gamedata\\game\\battlegrounds_x1.exe"   /* what it looks for on each drive (0x00424984) */
+#else
+#if defined(SWGB_LIFT_CC) && SWGB_LIFT_CC != 0
+#error The base game requires a base game lift
+#endif
+#define GUEST_EXE "Battlegrounds.exe"
+#define GUEST_STAMP 0x3C03FD69u
+#define GUEST_ENTRY 0x00632881u
+#define HOST_NAME "swgbrecomp"
+#define GAME_TITLE "Galactic Battlegrounds"
+#define GAME_KEY "Star Wars Galactic Battlegrounds"
+#define GAME_OBJECT 0x006A0FD4u
+#define CD_PROBE "Game\\Avi"
+#endif
 
 #define IMAGE_BASE 0x00400000u
 #define ARG(n) MEM32(g_esp + 4 + 4 * (n))
@@ -138,23 +166,23 @@ static void shim_ExitProcess(void) {
  * The game wants disc 2, the play disc, in a real CD-ROM drive (your disc, or
  * your disc image mounted) and reads its movies from it (%sgame\avi\%s.avi).
  * The host only finds that drive (CD_DRIVE=E or --cd E, or the first CD-ROM
- * drive with Game\Avi on it) and stores its letter in CDPath, the one letter
+ * drive with CD_PROBE on it) and stores its letter in CDPath, the one letter
  * the game checks after its first run (HKLM, virtualised to HKCU's
  * VirtualStore for this process as for the game). */
 static char g_cd = 0;
 
 static void cd_pick(const char* want) {
-    char env[8], root[] = "?:\\", probe[16];
+    char env[8], root[] = "?:\\", probe[48];
     if (want && *want) g_cd = (char)(want[0] & ~0x20);
     else if (GetEnvironmentVariableA("CD_DRIVE", env, sizeof env)) g_cd = (char)(env[0] & ~0x20);
     for (char c = 'D'; c <= 'Z' && !g_cd; c++) {
         root[0] = c;
-        _snprintf(probe, sizeof probe, "%sGame\\Avi", root);
+        _snprintf(probe, sizeof probe, "%s" CD_PROBE, root);
         if (GetDriveTypeA(root) == DRIVE_CDROM && GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES) g_cd = c;
     }
-    if (!g_cd) { printf("  no play disc found: put disc 2 in the drive or mount its image (or set CD_DRIVE)\n"); return; }
+    if (!g_cd) { printf("  no play disc found: insert the play disc or mount its image (or set CD_DRIVE)\n"); return; }
     root[0] = g_cd;
-    RegSetKeyValueA(HKEY_LOCAL_MACHINE, "Software\\LucasArts Entertainment Company LLC\\Star Wars Galactic Battlegrounds\\1.0",
+    RegSetKeyValueA(HKEY_LOCAL_MACHINE, "Software\\LucasArts Entertainment Company LLC\\" GAME_KEY "\\1.0",
                     "CDPath", REG_SZ, root, sizeof root);
     printf("  play disc: %c:\n", g_cd);
 }
@@ -799,9 +827,9 @@ static DWORD WINAPI watchdog(LPVOID unused) {
             g_watchdog_s, g_cur_func, g_cur_import, g_icall_count, softdd_frames);
     native32_dump_icalls(8);
     profile_dump();
-    {   /* the game object (0x006A0FD4): its active flag, its mode (2 the menus,
-         * 4 a game) and its comm handler's state (4: paused for a player) */
-        uint32_t g = MEM32(0x006A0FD4u), c = g ? MEM32(g + 0x1B4) : 0;
+    {   /* the game object: its active flag, its mode (2 the menus, 4 a game)
+         * and its comm handler's state (4: paused for a player) */
+        uint32_t g = MEM32(GAME_OBJECT), c = g ? MEM32(g + 0x1B4) : 0;
         if (g) fprintf(stderr, "[state] active %u, mode %u, comm state %u\n",
                        MEM32(g + 0x30), MEM32(g + 0x1DC), c ? MEM32(c + 0x1E3C) : 0);
     }
@@ -813,11 +841,12 @@ static DWORD WINAPI watchdog(LPVOID unused) {
     return 0;
 }
 
-/* ---- settings: swgbrecomp.ini beside the program, then the command line -------
+/* ---- settings: the edition's INI beside the program, then the command line -------
  *   [swgb]
  *   resolution=1920x1080   the game's size; "screen": the screen's; "game": its own (Options)
  *   lan_host=192.168.1.20  where else to look for LAN games (dplay32)
- * --classic is the original game: 800x600, nothing of the remaster's size. */
+ * --classic skips the presenter and forces 800x600 only for the base game. */
+#ifndef SWGB_CC
 static int parse_res(const char* s, int* w, int* h) {
     int a = 0, b = 0;
     if (!s || !*s || !_stricmp(s, "game")) { *w = *h = 0; return 1; }
@@ -827,23 +856,32 @@ static int parse_res(const char* s, int* w, int* h) {
     *w = a, *h = b;
     return 1;
 }
+#endif
 
-static void settings_load(const char* res_arg, int classic) {
+static int settings_load(const char* res_arg, int classic) {
     char v[64];
-    present_ini_get("swgb", "resolution", "game", v, sizeof v);   /* swgbrecomp.ini: present_title.ini */
+#ifdef SWGB_CC
+    if (res_arg && _stricmp(res_arg, "game")) {
+        fprintf(stderr, "Clone Campaigns uses its own screen sizes. Choose Screen Size in the game's Options or use --res game.\n");
+        return 0;
+    }
+#else
+    present_ini_get("swgb", "resolution", "game", v, sizeof v);
     if (!parse_res(res_arg ? res_arg : v, &swgb_res_w, &swgb_res_h)) {
         fprintf(stderr, "resolution \"%s\": 800x600, 1024x720 to 4096x4096, screen or game\n", res_arg ? res_arg : v);
         swgb_res_w = swgb_res_h = 0;
     }
+    if (classic) swgb_res_w = 800, swgb_res_h = 600;
+    if (swgb_res_w) printf("  resolution: %dx%d%s\n", swgb_res_w, swgb_res_h, classic ? " (--classic)" : "");
+#endif
     /* dplay32 reads it with getenv, which SetEnvironmentVariable doesn't reach */
     if (present_ini_get("swgb", "lan_host", "", v, sizeof v) && !getenv("PCRECOMP_DPLAY_HOST"))
         _putenv_s("PCRECOMP_DPLAY_HOST", v);
-    if (classic) swgb_res_w = 800, swgb_res_h = 600;
-    if (swgb_res_w) printf("  resolution: %dx%d%s\n", swgb_res_w, swgb_res_h, classic ? " (--classic)" : "");
+    return 1;
 }
 
 int main(int argc, char** argv) {
-    const char* exe = "work\\Battlegrounds.exe";
+    const char* exe = "work\\" GUEST_EXE;
     const char* game = "game";
     const char* cd = NULL;
     char exe_full[MAX_PATH], game_full[MAX_PATH], guest_args[512] = "";
@@ -896,12 +934,18 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--callbacks")) native32_trace_callbacks = 1;
         else if (!strcmp(argv[i], "--native-trace")) native32_trace_native = 1;
         else {
-            printf("usage: swgbrecomp [--run] [--res WxH|screen|game] [--classic] [--lan-host ADDR]\n"
+            printf("usage: " HOST_NAME " [--run] "
+#ifdef SWGB_CC
+                   "[--res game] "
+#else
+                   "[--res WxH|screen|game] "
+#endif
+                   "[--classic] [--lan-host ADDR]\n"
                    "                  [--scale sharp|smooth|crt|nearest|integer] [--look natural|vivid]\n"
                    "                  [--fullscreen|--windowed] [--vsync 0|1] [--gdi] [--no-pad]\n"
                    "                  [--headless] [--record out.mp4] [--frames N] [--sound]\n"
                    "                  [--shot S file.bmp] [--keys SCRIPT] [--watchdog S] [--files] [--profile]\n"
-                   "                  [--exe work\\Battlegrounds.exe] [--game game] [--cd E]\n"
+                   "                  [--exe work\\" GUEST_EXE "] [--game game] [--cd E]\n"
                    "                  [--args \"<game switches>\"] [--callbacks] [--native-trace]\n");
             recomp_trace_help();
             return argv[i][1] == 'h' || argv[i][2] == 'h' ? 0 : 1;
@@ -910,12 +954,11 @@ int main(int argc, char** argv) {
     /* The window is pcrecomp's presenter's (window.c), except headless and in
      * --classic; per-monitor DPI aware first, so "screen" is in real pixels. */
     if (!classic) present_dpi_aware();
-    settings_load(res_arg, classic);
+    if (!settings_load(res_arg, classic)) return 1;
     if (run && !g_headless && !classic) swgb_window_start();
     GetFullPathNameA(exe, MAX_PATH, exe_full, NULL);
     GetFullPathNameA(game, MAX_PATH, game_full, NULL);
-    cd_pick(cd);
-    _snprintf(g_guest_exe, sizeof g_guest_exe - 1, "%s\\Battlegrounds.exe", game_full);
+    _snprintf(g_guest_exe, sizeof g_guest_exe - 1, "%s\\" GUEST_EXE, game_full);
     _snprintf(g_guest_cmdline, sizeof g_guest_cmdline - 1, "\"%s\"%s", g_guest_exe, guest_args);
 
     native32_init();
@@ -923,12 +966,22 @@ int main(int argc, char** argv) {
      * (pcrecomp seh32.c); the lift gives each __try function its frame. */
     native32_guest_seh = 1;
     AddVectoredExceptionHandler(0, crash);
-    printf("Galactic Battlegrounds recomp host\n  lifted functions in dispatch: %u\n", recomp_dispatch_count);
+    printf(GAME_TITLE " recomp host\n  lifted functions in dispatch: %u\n", recomp_dispatch_count);
 
     uint32_t span = native32_map(exe_full, IMAGE_BASE);
     if (!span) { fprintf(stderr, "cannot map %s at 0x%08X\n", exe_full, IMAGE_BASE); return 1; }
+    /* --exe may name a different copy, but it must match this dispatch table. */
+    const BYTE* image = (const BYTE*)(uintptr_t)IMAGE_BASE;
+    const IMAGE_NT_HEADERS32* nt = (const IMAGE_NT_HEADERS32*)(image + ((const IMAGE_DOS_HEADER*)image)->e_lfanew);
+    if (nt->FileHeader.TimeDateStamp != GUEST_STAMP || nt->OptionalHeader.AddressOfEntryPoint != GUEST_ENTRY - IMAGE_BASE ||
+        swgb_entry_va != GUEST_ENTRY) {
+        fprintf(stderr, HOST_NAME " requires " GUEST_EXE " (stamp 0x%08X, entry 0x%08X) and its matching lift.\n",
+                GUEST_STAMP, GUEST_ENTRY);
+        return 1;
+    }
     printf("  mapped %s: 0x%08X-0x%08X\n", exe, IMAGE_BASE, IMAGE_BASE + span);
-    SetDllDirectoryA(game_full);   /* language.dll */
+    if (run) cd_pick(cd);
+    SetDllDirectoryA(game_full);   /* language.dll and, for Clone Campaigns, language_x1.dll */
     if (native32_bind(IMAGE_BASE, g_shims, (int)(sizeof g_shims / sizeof g_shims[0]))) return 1;
     printf("  guest command line %s\n", g_guest_cmdline);
     if (!run) {

@@ -26,9 +26,15 @@ if(NOT EXISTS "${PCRECOMP}/cmake/pcrecomp_present.cmake")
   message(FATAL_ERROR "pcrecomp at ${PCRECOMP} has no runtime/present (pcrecomp#213): git -C ${PCRECOMP} pull")
 endif()
 include("${PCRECOMP}/cmake/pcrecomp_present.cmake")
-file(GLOB GEN_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/recomp/gen/*.c")
+option(SWGB_CC "Build Clone Campaigns instead of the base game" OFF)
+if(DEFINED SWGB_BUILD_CC AND NOT "${SWGB_BUILD_CC}" STREQUAL "${SWGB_CC}")
+  message(FATAL_ERROR "Use a separate build directory for each edition")
+endif()
+set(SWGB_BUILD_CC "${SWGB_CC}" CACHE INTERNAL "Edition of this build directory")
+set(SWGB_GEN_DIR "${CMAKE_SOURCE_DIR}/src/recomp/gen" CACHE PATH "Generated C for this edition")
+file(GLOB GEN_SOURCES CONFIGURE_DEPENDS "${SWGB_GEN_DIR}/*.c")
 if(NOT GEN_SOURCES)
-  message(FATAL_ERROR "src/recomp/gen is empty -- run `py -3 run_lift.py --all` first")
+  message(FATAL_ERROR "${SWGB_GEN_DIR} is empty -- run run_lift.py --all for this edition first")
 endif()
 
 add_executable(swgb
@@ -45,7 +51,7 @@ add_executable(swgb
   ${GEN_SOURCES}
 )
 target_include_directories(swgb PRIVATE
-  src/runtime src/recomp/gen third_party/miniz ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
+  src/runtime "${SWGB_GEN_DIR}" third_party/miniz ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
 target_compile_definitions(swgb PRIVATE RECOMP_RETADDR=0u _CRT_SECURE_NO_WARNINGS
                                             RECOMP_FLAT_MEMORY RECOMP_LOCAL_REGS)
 # Linked high and not relocatable, so the guest's 0x00400000..0x00A5A000 is free.
@@ -67,4 +73,9 @@ if(SWGB_TRACE)
 endif()
 
 # The output name keeps Windows' compatibility database off the host.
-set_target_properties(swgb PROPERTIES OUTPUT_NAME swgbrecomp)
+if(SWGB_CC)
+  target_compile_definitions(swgb PRIVATE SWGB_CC=1)
+  set_target_properties(swgb PROPERTIES OUTPUT_NAME swgbccrecomp)
+else()
+  set_target_properties(swgb PROPERTIES OUTPUT_NAME swgbrecomp)
+endif()

@@ -16,7 +16,7 @@
 ## Later
 - **Linux and macOS**: a Wine route (clang-cl or mingw cross-build, as in
   redalert2-recomp's `setup.sh --wine`), tried and tested before `setup.sh` offers it.
-- The Clone Campaigns expansion (`battlegrounds_x1.exe`).
+- Clone Campaigns widescreen layouts and a two-machine LAN test.
 
 ## Out of scope
 - Shipping any game file or generated source.

@@ -11,6 +11,50 @@ Linux and macOS: not yet. The host runs the lifted game inside a 32-bit
 Windows process against the real Windows DLLs (pcrecomp `native32`), and the
 Wine route has not been tried; `setup.sh` says so and stops.
 
+## Clone Campaigns
+
+Start from your installed `Game` folder with the base and expansion data,
+both language DLLs and `battlegrounds_x1.exe` v1.1 (32-bit x86, PE timestamp
+`0x3CF57142`, entry RVA `0x236601`). Use the same Windows tools as for the
+base game. From a command prompt in this repository, give setup a new
+directory outside both the installation and the source tree. Setup stops at
+a copy that Steam still wraps. Use the game's own program: a widescreen
+mod's copy can carry the same timestamp, but the lift is for the original
+code.
+
+```bat
+Setup.cmd -CloneCampaigns -GameDir "D:\Games\SWGB\Game" -OutputDir "D:\SWGB-CC"
+```
+
+Setup copies the game, catalogs the expansion, lifts it and builds a
+separate host. It leaves `Clone Campaigns.lnk` in the output directory.
+Use that shortcut or start the host from that directory. Mount your play
+disc if your edition requires it. The base game's patch and disc options
+do not apply to expansion setup.
+
+```bat
+cd /d D:\SWGB-CC
+build\swgbccrecomp.exe --run
+```
+
+Running setup again with the same paths keeps the working copy and its
+saves, reuses the catalog and rebuilds the lift. Use `-Force` to redo the
+catalog too. Use a fresh output directory for a different installation.
+Keep the entire output directory private, including `work` and
+`src\recomp\gen`.
+
+For a host-only rebuild from the repository, set `SWGB_CC_ROOT` to the
+output directory and run `build.cmd` in a fresh command prompt. Set
+`PCRECOMP` if the toolkit is elsewhere. Clear `SWGB_CC_ROOT` before
+building the base game. Never share a CMake build directory between the
+two editions.
+
+The host reads `swgbccrecomp.ini`. Choose resolution in the game's
+Options. The base game's widescreen changes use its own panel addresses
+and six-civilization layout, so they stay disabled here. Expansion LAN
+play remains unverified. See [testing](testing.md#clone-campaigns) for
+the campaign smoke test.
+
 ## Step by step
 
 Prerequisites: Windows 10 or 11; Python 3.10+ (`py -3 --version` should say

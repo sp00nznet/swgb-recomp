@@ -37,6 +37,9 @@
 
 int swgb_res_w, swgb_res_h;   /* 0: the game's own choice */
 
+/* These hooks depend on the base game's UI classes and six panel sets.
+ * Clone Campaigns uses its own layout at the size selected in the game. */
+#ifndef SWGB_CC
 #define GAME_SCREEN_VTBL 0x0065CE24u   /* TRIBE_Screen_Game (handle_size = sub_004F5210) */
 
 /* A layout class: the game's size, where its bottom panel starts, the split
@@ -342,3 +345,4 @@ int swgb_fetch(uint32_t type, uint32_t id, uint32_t allocated, uint32_t size, ui
     *data = (uint32_t)(uintptr_t)d;
     return 1;
 }
+#endif

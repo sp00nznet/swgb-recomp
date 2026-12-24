@@ -19,4 +19,7 @@ and the pcrecomp toolkit it is built with.
 
 ## Contributors
 
-None yet. Yours could be the first.
+### Michael4d45 ([@Michael4d45](https://github.com/Michael4d45))
+Found the functions the catalog drops in both games, one of which ended the
+game when a builder was told to move, and what Clone Campaigns looks for on
+its disc ([fork](https://github.com/Michael4d45/swgb-recomp)).

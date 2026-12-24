@@ -8,6 +8,7 @@ installs a C++ try or a __try gets a landing pad (pcrecomp tools/lift/eh32.py,
 docs/exceptions.md).
 
     py -3 run_lift.py --all
+    py -3 run_lift.py --cc --root path/to/cc --all
     py -3 run_lift.py --roots 0x00632881
 """
 import argparse
@@ -15,6 +16,8 @@ import json
 import os
 import sys
 import time
+
+from tools.stage_cc import check_image
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # PCRECOMP picks the toolkit checkout, the same knob CMakeLists.txt has: the
@@ -30,23 +33,22 @@ from lift32 import Lifter                                  # noqa: E402
 import eh32                                                # noqa: E402
 from pe_analyze import analyze_pe, build_iat_map           # noqa: E402
 
-OUT = os.path.join(_HERE, 'src', 'recomp', 'gen')
-STATS = os.path.join(_HERE, 'work', 'lift_stats.json')
-
-# (file, catalog, PE timestamp of the one build supported, what it is).
-# A different build lifts, but the patches and seeds are at this build's
-# addresses: it would crash in the game, so it is refused (README).
-MODULES = [
-    (os.path.join(_HERE, 'work', 'Battlegrounds.exe'), os.path.join(_HERE, 'work', 'functions.json'),
-     0x3C03FD69, 'Battlegrounds.exe v1.1, from LucasArts BGUpdate1_1.exe (2001-11-28)'),
-]
-
 # Entries the catalog does not find: 0x00427090 (called through a pointer
 # from 0x00424425), and the THIS_COD blitter's jump-table targets (tables at
 # 0x0064C300-0x0064E780, read from the image; a skirmish map's first frame
 # jumped to 0x00646465, not a function entry).
 RUN_SEEDS = [
     0x00427090,
+    # Functions the catalog drops (docs/lifting.md). Without the first, telling
+    # a worker to move while it was building ended the game: `unresolved VA
+    # 0x005648A0 from 0x00406E20`.
+    0x005648A0,     # the Build action's move order, the vtable slot at 0x0066100C
+    0x005C6D90,     # 0x00664550
+    0x004C39B0,     # 0x00659C18, 0x006649C4 and 0x00664B68: `int3; mov al, 1; ret 4`
+    # zlib's callbacks, stored in a z_stream
+    0x00625E80, 0x00625E90, 0x00625EA0, 0x00625EC0, 0x00625EE0, 0x00625EF0, 0x00625F00,
+    0x00626060, 0x00626070, 0x00626080, 0x006260B0, 0x006260D0, 0x006260F0, 0x00626110,
+    0x00626130, 0x00626140,
     0x00646465,
     0x0064EE80,
     0x0064EEA0,
@@ -165,7 +167,20 @@ HOOK_DECLS = [
     'void swgb_xy(uint32_t px, uint32_t py)',
     'uint32_t swgb_cls(uint32_t site, uint32_t v, int is_h)',
 ]
-PATCH_DECLS = ''.join('void %s(void);\n' % f for f in HLE.values()) + ''.join(d + ';\n' for d in HOOK_DECLS)
+# Do not shift the whole base address map. Only the THIS_COD blitter
+# targets move together (+0x3000); setup_blank_screen moves separately.
+CC_SEEDS = [0x00427920] + [va + 0x3000 for va in RUN_SEEDS if va >= 0x00645000] + [
+    # The functions the catalog drops here: the Trade action's update (the
+    # vtable slot at 0x00664E64), the base game's 0x004C39B0 and zlib's
+    # callbacks. The base game's others have entries in this catalog.
+    0x00571380, 0x004C3EF0,
+    0x00629BF0, 0x00629DD0, 0x00629DE0, 0x00629DF0, 0x00629E20, 0x00629E40, 0x00629E60,
+    0x00629E80, 0x00629EA0, 0x00629EB0,
+]
+CC_HLE = {0x006271AB: 'swgb_inflate', 0x00478840: 'swgb_dplay_ok'}
+# Both builds suspend the pointer during a mode change. The remaster's
+# six-civilization panel layouts and size compares are base-only.
+CC_PATCHES = {0x0049FB70: PATCHES[0x0049F5C0]}
 
 
 def apply_patches(body, patches, after_block=False):
@@ -203,14 +218,6 @@ def load_seeds(path):
     return {e['address'] if isinstance(e, dict) else e for e in json.load(open(path))}
 
 
-def exe_stamp(path):
-    """The PE header's TimeDateStamp: which build of a module this is."""
-    with open(path, 'rb') as f:
-        head = f.read(4096)
-    nt = int.from_bytes(head[0x3C:0x40], 'little')
-    return int.from_bytes(head[nt + 8:nt + 12], 'little')
-
-
 class Out:
     """The generated tree: chunks numbered across both modules."""
 
@@ -231,7 +238,7 @@ class Out:
             self.chunk = []
 
 
-def lift_module(path, catalog, args, out, extra_roots):
+def lift_module(path, cat, args, out, extra_roots):
     """Lift one module into `out`. Returns (entry VA, stats)."""
     info = analyze_pe(path)
     iat = build_iat_map(info)
@@ -240,7 +247,10 @@ def lift_module(path, catalog, args, out, extra_roots):
           % (os.path.basename(path), info.image_base, cs, ce, len(iat)))
 
     # The code section, by address.
-    cat = json.load(open(catalog))
+    seeds = CC_SEEDS if args.cc else RUN_SEEDS
+    hle = CC_HLE if args.cc else HLE
+    patches = CC_PATCHES if args.cc else PATCHES
+    after = {} if args.cc else AFTER_BLOCK
     byaddr = {f['address']: f for f in cat['functions'] if cs <= f['address'] < ce and not is_data(f['address'])}
     print('[*]   catalog: %d functions inside the code section' % len(byaddr))
 
@@ -267,7 +277,7 @@ def lift_module(path, catalog, args, out, extra_roots):
 
     # Bound each injected entry by the next known one: an entry landing
     # mid-code handed `ce` makes the extent walk descend the whole section.
-    want = {a for a in set(RUN_SEEDS) | load_seeds(args.seeds) if cs <= a < ce and a not in byaddr}
+    want = {a for a in set(seeds) | set(hle) | load_seeds(args.seeds) if cs <= a < ce and a not in byaddr}
     known = sorted(set(byaddr) | want)
     nxt = {a: (known[i + 1] if i + 1 < len(known) else ce) for i, a in enumerate(known)}
     for a in want:
@@ -328,14 +338,14 @@ def lift_module(path, catalog, args, out, extra_roots):
             if leaders is not None:
                 leaders.add(addr)
             resume, off = frames.get(addr, (None, None))
-            if addr in HLE:
-                out.add('void %s(void) { %s(); }\n' % (name, HLE[addr]), addr, name)
+            if addr in hle:
+                out.add('void %s(void) { %s(); }\n' % (name, hle[addr]), addr, name)
                 return
             if not insns:
                 raise ValueError('no instructions at 0x%08X' % addr)
             body = lift_function_linear(lifter, name, insns, leaders, addr, eh_resume=resume, eh_off=off)
-            body = apply_patches(body, {va: c for va, c in PATCHES.items() if reached and va in reached})
-            body = apply_patches(body, {va: c for va, c in AFTER_BLOCK.items() if reached and va in reached},
+            body = apply_patches(body, {va: c for va, c in patches.items() if reached and va in reached})
+            body = apply_patches(body, {va: c for va, c in after.items() if reached and va in reached},
                                  after_block=True)
         except Exception as e:                      # noqa: BLE001 -- counted, not hidden
             body = '/* ERROR %s: %s */\nvoid %s(void) { }\n' % (name, e, name)
@@ -374,22 +384,40 @@ def lift_module(path, catalog, args, out, extra_roots):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--out', default=OUT)
+    ap.add_argument('--cc', action='store_true', help='Clone Campaigns v1.1')
+    ap.add_argument('--root', help='edition directory containing work/ (required for --cc)')
+    ap.add_argument('--out', help='generated C directory (default: <root>/src/recomp/gen)')
     ap.add_argument('--roots', default='', help='comma-separated extra root VAs')
     ap.add_argument('--max', type=int, default=3000, help='closure size cap')
     ap.add_argument('--all', action='store_true', help='lift every function')
     ap.add_argument('--split', type=int, default=400, help='functions per .c file')
-    ap.add_argument('--seeds', default=os.path.join(_HERE, 'work', 'run_seeds.json'),
+    ap.add_argument('--seeds',
                     help='seed_from_log.py JSON of unresolved targets from runs')
     args = ap.parse_args()
-    for path, catalog, stamp, what in MODULES:
-        if not os.path.exists(path):
-            sys.exit('no %s -- README, Step by step' % path)
-        if not os.path.exists(catalog):
-            sys.exit('no catalog at %s -- run disasm32.py first (README, Step by step)' % catalog)
-        if exe_stamp(path) != stamp:
-            sys.exit('%s is not the build this project supports: its PE timestamp is 0x%08X, '
-                     'expected 0x%08X: %s (README).' % (path, exe_stamp(path), stamp, what))
+    if args.cc and not args.root:
+        ap.error('--cc needs a separate --root directory')
+    root = os.path.realpath(args.root or _HERE)
+    work = os.path.join(root, 'work')
+    args.out = os.path.realpath(args.out or os.path.join(root, 'src', 'recomp', 'gen'))
+    args.seeds = args.seeds or os.path.join(work, 'run_seeds.json')
+    image = 'battlegrounds_x1.exe' if args.cc else 'Battlegrounds.exe'
+    path, catalog = os.path.join(work, image), os.path.join(work, 'functions.json')
+    if not os.path.isfile(path):
+        sys.exit('no %s -- README, Step by step' % path)
+    check_image(path, args.cc)
+    if not os.path.isfile(catalog):
+        sys.exit('no catalog at %s -- run disasm32.py first (README, Step by step)' % catalog)
+    with open(catalog, encoding='utf-8') as f:
+        cat = json.load(f)
+    if cat.get('exe', '').lower() != image.lower():
+        sys.exit('expected a catalog for %s in %s; rerun disasm32.py' % (image, catalog))
+    header = os.path.join(args.out, 'recomp_funcs.h')
+    marker = '#define SWGB_LIFT_CC %d' % args.cc
+    if os.path.isfile(header):
+        with open(header, encoding='utf-8') as f:
+            previous = f.read(512)
+        if ('#define SWGB_LIFT_CC 1' in previous) != args.cc:
+            sys.exit('refusing to overwrite the other edition in %s' % args.out)
 
     os.makedirs(args.out, exist_ok=True)
     for fn in os.listdir(args.out):                 # a smaller lift must not leave stale chunks
@@ -398,48 +426,58 @@ def main():
     t0 = time.time()
     out = Out(args.out, args.split)
     roots = [int(x, 0) for x in args.roots.split(',') if x.strip()]
-    entries_va, stats = [], {'lifted': 0, 'stubs': 0, 'errors': 0, 'no_terminator': 0}
-    for path, catalog, _, _ in MODULES:
-        entry, s = lift_module(path, catalog, args, out, roots)
-        entries_va.append(entry)
-        for k in stats:
-            stats[k] += s[k]
+    entry, stats = lift_module(path, cat, args, out, roots)
     out.flush()
 
-    with open(os.path.join(args.out, 'recomp_funcs.h'), 'w', newline='\n') as f:
-        f.write('/* Battlegrounds.exe - AUTO-GENERATED by run_lift.py */\n#pragma once\n'
+    decls = ''.join('void %s(void);\n' % f for f in (CC_HLE if args.cc else HLE).values())
+    if not args.cc:
+        decls += ''.join(d + ';\n' for d in HOOK_DECLS)
+    banner = '/* %s - AUTO-GENERATED by run_lift.py */\n' % image
+    with open(header, 'w', newline='\n') as f:
+        f.write(banner + '#pragma once\n' + marker + '\n'
                 '#include <stdint.h>\n\n'
                 'void recomp_not_lifted(uint32_t va);\n'
-                '#define RECOMP_NOT_LIFTED(va) recomp_not_lifted(va)\n\n' + PATCH_DECLS + '\n')
+                '#define RECOMP_NOT_LIFTED(va) recomp_not_lifted(va)\n\n' + decls + '\n')
         for a, n in out.entries:
             f.write('void %s(void);\n' % n)
-    with open(os.path.join(args.out, 'recomp_dispatch.c'), 'w', newline='\n') as f:
-        f.write('/* Battlegrounds.exe - AUTO-GENERATED by run_lift.py */\n'
-                '#include "recomp_types.h"\n#include "recomp_funcs.h"\n\n'
+    # Setup treats the dispatch file as a completed lift. Publish it only
+    # after all checks, so a failed run can't be mistaken for a finished one.
+    dispatch = os.path.join(args.out, 'recomp_dispatch.c')
+    with open(dispatch + '.tmp', 'w', newline='\n') as f:
+        f.write(banner + '#include "recomp_types.h"\n#include "recomp_funcs.h"\n\n'
                 'const recomp_dispatch_entry_t recomp_dispatch_table[] = {\n')
         for a, n in sorted(out.entries):
             f.write('    { 0x%08Xu, %s },\n' % (a, n))
         f.write('};\nconst uint32_t recomp_dispatch_count = %d;\n'
                 'const uint32_t swgb_entry_va = 0x%08Xu;\n'
-                % (len(out.entries), entries_va[0]))
+                % (len(out.entries), entry))
 
     # A patch that found no instruction to follow is a fix that silently isn't there.
-    gen = ''.join(open(os.path.join(args.out, fn), encoding='utf-8', errors='replace').read()
-                  for fn in os.listdir(args.out) if fn.endswith('.c'))
-    for va, c in list(PATCHES.items()) + list(AFTER_BLOCK.items()):
-        if c not in gen:
-            sys.exit('patch at 0x%08X (%s) was not applied: is 0x%08X lifted?' % (va, c, va))
-    print('[*] patches applied: %d' % (len(PATCHES) + len(AFTER_BLOCK)))
-
-    lines = sum(sum(1 for _ in open(os.path.join(args.out, fn), encoding='utf-8', errors='replace'))
-                for fn in os.listdir(args.out))
+    required = dict(CC_PATCHES) if args.cc else {**PATCHES, **AFTER_BLOCK}
+    missing = required.copy()
+    lines = 0
+    for fn in os.listdir(args.out):
+        if not fn.startswith('recomp_') or not fn.endswith(('.c', '.h', '.c.tmp')):
+            continue
+        with open(os.path.join(args.out, fn), encoding='utf-8', errors='replace') as f:
+            chunk = f.read()
+        lines += chunk.count('\n')
+        if fn.endswith('.c'):
+            missing = {va: c for va, c in missing.items() if c not in chunk}
+    for va, c in missing.items():
+        sys.exit('patch at 0x%08X (%s) was not applied: is 0x%08X lifted?' % (va, c, va))
+    print('[*] patches applied: %d' % len(required))
     stats.update({'files': out.idx, 'lines': lines})
-    json.dump(stats, open(STATS, 'w'), indent=1)
+    with open(os.path.join(work, 'lift_stats.json'), 'w') as f:
+        json.dump(stats, f, indent=1)
     print('=' * 60)
     print('  lifted %(lifted)d   not-lifted stubs %(stubs)d   errors %(errors)d   '
           'no terminator %(no_terminator)d' % stats)
     print('  %s lines of C in %d files, %.1fs' % (format(lines, ','), out.idx, time.time() - t0))
     print('=' * 60)
+    if stats['errors']:
+        sys.exit('lift failed; see the error count above')
+    os.replace(dispatch + '.tmp', dispatch)
 
 
 if __name__ == '__main__':

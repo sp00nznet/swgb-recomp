@@ -35,6 +35,68 @@ Exit code 1 on any FAIL; the full log is `work\conformance.log`. Without the
 game data (`game\`, `work\Battlegrounds.exe`) every milestone is SKIP
 and the exit code is 0, so it is safe on a machine with no copy.
 
+## Clone Campaigns
+
+After [expansion setup](building.md#clone-campaigns), run these from the
+repository in a logged-on Windows session. The second command is for an
+existing base build in the usual location.
+
+```bat
+py -3 tools\conformance.py --cc --root D:\SWGB-CC --require-data --exit-at 28
+py -3 tools\conformance.py --require-data --exit-at 28
+```
+
+Both should report 5/5. The expansion must enter at `0x00636601` and open
+`data\genie_x1.dat`. A base run cannot satisfy these checks. The exit
+check needs both the game's exit message and a zero process return code.
+`--require-data` makes a missing image or data file fail the test.
+
+For a new player at 800x600, run the following in the expansion directory.
+It selects Single Player, creates a player, opens Episode II Campaigns,
+chooses the Confederacy and starts **Strategic Retreat**.
+
+```bat
+cd /d D:\SWGB-CC
+build\swgbccrecomp.exe --run --headless --files --watchdog 103 --keys "15:move:343:240,16:click:343:240,19:c,20:d,22:move:325:355,23:click:325:355,28:move:600:170,29:click:600:170,34:shot=episode.bmp,35:move:226:323,36:click:226:323,41:shot=missions.bmp,42:move:155:145,43:click:155:145,47:move:320:480,48:click:320:480,58:shot=brief.bmp,60:enter,77:shot=obj.bmp,83:move:585:502,84:click:585:502,93:shot=geonosis.bmp"
+```
+
+Check `missions.bmp` for the Confederacy mission list, `brief.bmp` for the
+briefing and `geonosis.bmp` for terrain, units and the playing interface.
+Adjust the timings on slower machines. The watchdog ends this run with
+code 4 after the captures. Only the conformance test checks a clean exit.
+
+For a Standard Game with both new civilizations, start with a fresh
+profile at 800x600 in the same directory.
+
+```bat
+build\swgbccrecomp.exe --run --headless --files --watchdog 115 --keys "15:move:343:240,16:click:343:240,19:shot=duelplayer.bmp,20:a,21:b,22:move:325:355,23:click:325:355,26:shot=duelsingle.bmp,27:move:600:230,28:click:600:230,32:move:250:97,33:click:250:97,34:move:295:212,35:click:295:212,36:move:250:170,37:click:250:170,38:move:295:193,39:click:295:193,43:move:115:566,44:click:115:566,57:shot=duel.bmp,on:LoqMaps.dat,9:shot=duelmap.bmp,11:move:350:155,12:click:350:155,16:shot=hq.bmp,17:rclick:490:210,20:shot=order.bmp,22:f4,26:shot=duelscore.bmp"
+```
+
+The setup should show **Republic** for the human player, **Confederacy**
+for the first computer and Random for the second. Check `duel.bmp` during
+loading. An earlier capture can still show the initial Random selections.
+The script waits for `LoqMaps.dat` before timing the in-game clicks. Check
+`duelmap.bmp` for the battlefield and `hq.bmp` for the selected building.
+Map generation can change what is under the pointer.
+
+## Checks without game files
+
+```bat
+py -3 -B -m unittest discover -s tools -p "test_*.py"
+```
+
+The menu labels could turn nearly black because GDI still had the gray
+palette from when the drawing surface was created. `GetDC` now refreshes
+the table used to map colors to pixel indices. To check palette attachment
+and removal on an existing surface, run the following from an empty
+scratch directory in an x86 Native Tools command prompt. Set `SWGB` and
+`PCRECOMP` to the two source directories first.
+
+```bat
+cl /nologo /W3 /D_CRT_SECURE_NO_WARNINGS /I"%SWGB%\src\runtime" /I"%PCRECOMP%\runtime" "%SWGB%\tools\test_palette.c" "%SWGB%\src\runtime\softdd.c" /Fe:palette-test.exe /link user32.lib gdi32.lib dxguid.lib winmm.lib uuid.lib
+palette-test.exe
+```
+
 ## Where a test runs
 
 Run it in a logged-on Windows session (a scheduled task with `/IT`, as
@@ -67,6 +129,20 @@ its own speed. `--profile` samples which lifted function runs, every
 millisecond, and prints the 30 most seen when the run ends; the watchdog's
 `[state]` line says whether the game was active, its mode (2 the menus, 4 a
 game) and its comm handler's state.
+
+## A builder told to move
+
+```
+build\swgbrecomp.exe --run --headless --watchdog 130 --keys "20:move:345:250,21:click:345:250,30:a,31:b,33:move:323:352,34:click:323:352,44:move:600:168,45:click:600:168,55:move:118:568,56:click:118:568,on:LoqMaps.dat,10:dot,12:b,13:move:149:453,14:click:149:453,16:move:330:310,18:click:330:310,27:shot=build.bmp,28:rclick:300:120,31:shot=walk.bmp"
+```
+
+The start is the skirmish run's. Then the next idle worker (`dot`) starts a
+building and, while at work on it, is told to move. `build.bmp` should show
+the site with a Builder selected, and `walk.bmp` the same unit walking away.
+Without the seeds in `run_lift.py` the run ends before `walk.bmp`, at
+`unresolved VA 0x005648A0` ([lifting.md](lifting.md#functions-the-catalog-drops)).
+The map is random. If something was in the way, `build.bmp` shows no
+building site: run it again.
 
 ## At another size
 
