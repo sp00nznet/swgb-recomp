@@ -180,6 +180,7 @@ $need = @(
   @('the headless desktop', 'runtime\native32\native32.c', 'native32_headless'),
   @('the DirectPlay (dplay32)', 'runtime\native32\dplay32.c', 'dplay32_create_iid'),
   @('the shared presenter (runtime/present)', 'cmake\pcrecomp_present.cmake', 'function(pcrecomp_present'),
+  @('the signed compares for MSVC 19.51 (recomp_types.h)', 'runtime\recomp32\recomp_types.h', 'RECOMP_SCMP'),
   @('the SteamStub remover', 'tools\drm\steamstub.py', 'V3_COPY_LOOP'))
 function Missing { @($need | Where-Object {
   $f = Join-Path $Toolkit $_[1]
