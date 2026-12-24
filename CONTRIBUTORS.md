@@ -19,6 +19,13 @@ and the pcrecomp toolkit it is built with.
 
 ## Contributors
 
+### CodaLilitari ([@CodaLilitari](https://github.com/CodaLilitari))
+Brought up Clone Campaigns as its own build (#8): its entry points, blitter
+seeds and host calls, the staging and the checks that keep the two editions
+apart, and scripted campaign and skirmish runs. Fixed the nearly black text in
+both games (GDI drew with the palette of the day each surface was made), with
+a native test for it, and seeded the functions the catalog drops.
+
 ### Michael4d45 ([@Michael4d45](https://github.com/Michael4d45))
 Found the functions the catalog drops in both games, one of which ended the
 game when a builder was told to move, and what Clone Campaigns looks for on
