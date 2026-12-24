@@ -888,6 +888,7 @@ int main(int argc, char** argv) {
     int run = 0, sound = 0, classic = 0;
     const char* res_arg = NULL;
     setvbuf(stdout, NULL, _IONBF, 0);   /* a fault ends the run with TerminateProcess */
+    setvbuf(stderr, NULL, _IONBF, 0);   /* and its last lines name the call that missed */
     /* --headless runs again on a private desktop (native32_headless): there the
      * window can be visible, so it gets WM_PAINT, which the game's dialogs
      * draw from; muted unless PCRECOMP_MUTE says otherwise. */
