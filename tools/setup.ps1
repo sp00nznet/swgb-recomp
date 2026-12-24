@@ -3,7 +3,10 @@
 # the same thing by hand, command for command.
 #
 # It checks the tools, copies your installed game into game\ (updated to v1.1
-# from BGUpdate1_1.exe if it is not), mounts your disc 2 image if you give one, finds every function, lifts Battlegrounds.exe to C, builds
+# from BGUpdate1_1.exe if it is not), removes the SteamStub DRM from the Steam
+# edition's program with pcrecomp's steamstub.py (statically: nothing is run,
+# the result stays in work\ and the Steam folder is only read), mounts your
+# disc 2 image if you give one, finds every function, lifts Battlegrounds.exe to C, builds
 # build\swgbrecomp.exe and leaves a shortcut to it in this folder. Each
 # step is skipped when its output already exists (-Force redoes them), so a
 # rerun after a failure resumes. Everything it does goes to setup.log.
@@ -12,7 +15,7 @@
 #   -PlayDisc <disc 2: drive, .iso or .cue>                    skip the question
 #   -PatchExe <BGUpdate1_1.exe>                                skip the question
 #   -Yes                                                       answer yes to every install question
-#   -CloneCampaigns -GameDir <installed folder> -OutputDir <new folder>
+#   -CloneCampaigns -OutputDir <new folder> [-GameDir <installed Game folder>]
 #        build the expansion separately, without applying a base game update
 #
 # The toolkit is ..\pcrecomp (PCRECOMP overrides it). Under recomp-launcher
@@ -29,10 +32,10 @@ if (-not $Toolkit) { $Toolkit = Join-Path (Split-Path -Parent $Root) 'pcrecomp' 
 $env:PCRECOMP = $Toolkit   # run_lift.py reads it too
 $Log = Join-Path $Root 'setup.log'
 if ($CloneCampaigns) {
-  if (-not $GameDir -or -not $OutputDir -or $PatchExe -or $PlayDisc) {
-    throw 'Use -CloneCampaigns -GameDir <installed Game folder> -OutputDir <separate directory>. Mount your own play disc before playing.'
+  if (-not $OutputDir -or $PatchExe -or $PlayDisc) {
+    throw 'Use -CloneCampaigns -OutputDir <separate directory> [-GameDir <installed Game folder>]. Mount your own play disc before playing.'
   }
-  $Game = (Resolve-Path -LiteralPath $GameDir).Path
+  if ($GameDir) { $Game = (Resolve-Path -LiteralPath $GameDir).Path }
   $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 } elseif ($OutputDir) { throw '-OutputDir requires -CloneCampaigns.' }
 elseif ($env:SWGB_CC_ROOT) { throw 'Clear SWGB_CC_ROOT before running base game setup.' }
@@ -76,7 +79,46 @@ Say "Star Wars: Galactic Battlegrounds: static recompilation setup" 'White'
 if ($CloneCampaigns) {
   Say "Building Clone Campaigns v1.1 from your installed copy in a separate directory."
 } else {
-  Say "You need your own copy: the game installed from its US disc 1, disc 2 (or an .iso/.cue of it), LucasArts' BGUpdate1_1.exe if the install is v1.0, and about 8 GB free."
+  Say "You need your own copy and about 8 GB free: the Steam edition, or the game installed from its US disc 1, with disc 2 (or an .iso/.cue of it) and LucasArts' BGUpdate1_1.exe if the install is v1.0."
+}
+
+# The installed game: Battlegrounds.exe (or battlegrounds_x1.exe) beside
+# Data\GENIE.DAT. Given the Steam folder, its Game folder. "" if neither.
+$Exe = 'Battlegrounds.exe'; if ($CloneCampaigns) { $Exe = 'battlegrounds_x1.exe' }
+function Is-Game($d) { $d -and (Test-Path -LiteralPath (Join-Path $d $Exe)) -and (Test-Path -LiteralPath (Join-Path $d 'Data\GENIE.DAT')) }
+function Game-In($d) {
+  if (-not $d) { return "" }
+  foreach ($x in @((Join-Path $d 'Game'), $d)) { if (Is-Game $x) { return $x } }
+  return ""
+}
+# The folder given, or the first one found: the disc's install, then Steam's.
+function Find-Game {
+  if ($Game) {
+    $d = Game-In $Game.Trim('"', ' ')
+    if (-not $d) { Fail "$Game has no $Exe with Data\GENIE.DAT beside it. Point Setup at the installed game's Game folder." }
+    return $d
+  }
+  foreach ($p in ${env:ProgramFiles(x86)}, $env:ProgramFiles) {
+    $d = Game-In (Join-Path $p 'LucasArts\Star Wars Galactic Battlegrounds')
+    if ($d) { return $d }
+  }
+  $roots = @()
+  foreach ($k in 'HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam') {
+    try { $roots += (Get-ItemProperty $k -ErrorAction Stop).SteamPath } catch {}
+    try { $roots += (Get-ItemProperty $k -ErrorAction Stop).InstallPath } catch {}
+  }
+  foreach ($r in ($roots | Where-Object { $_ } | Select-Object -Unique)) {
+    $libs = @($r)
+    $vdf = Join-Path $r 'steamapps\libraryfolders.vdf'
+    if (Test-Path $vdf) {
+      $libs += (Select-String -Path $vdf -Pattern '"path"\s+"([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value -replace '\\\\', '\' })
+    }
+    foreach ($l in $libs) {
+      $d = Game-In (Join-Path $l 'steamapps\common\STAR WARS - Galactic Battlegrounds Saga')
+      if ($d) { return $d }
+    }
+  }
+  return ""
 }
 
 # ---------------------------------------------------------------- tools
@@ -109,10 +151,11 @@ if (-not $pyargs) {
 }
 Say "  Python: $($pyargs -join ' ')"
 
-if ((Exec ($pyargs + @('-c', 'import capstone'))) -ne 0) {
-  Say "  The Python package capstone is missing (about 15 MB)."
-  if (-not (Ask "  Install it now (pip, for your user only)?")) { Fail "capstone is required." }
-  Run "Installing capstone" ($pyargs + @('-m', 'pip', 'install', '--user', 'capstone'))
+# capstone for the catalog and the lift; steamstub.py needs the other two.
+if ((Exec ($pyargs + @('-c', 'import pefile, capstone, cryptography'))) -ne 0) {
+  Say "  The Python packages pefile, capstone and cryptography are missing (about 30 MB)."
+  if (-not (Ask "  Install them now (pip, for your user only)?")) { Fail "pefile, capstone and cryptography are required." }
+  Run "Installing pefile, capstone and cryptography" ($pyargs + @('-m', 'pip', 'install', '--user', 'pefile', 'capstone', 'cryptography'))
 }
 
 if (-not (Test-Path (Join-Path $Toolkit 'tools\lift\lift32.py'))) {
@@ -129,14 +172,15 @@ if (-not (Test-Path (Join-Path $Toolkit 'tools\lift\lift32.py'))) {
 }
 # What this game needs from the toolkit, each by a line it adds: MSVC
 # exception frames, the extent walk's seeds (run_lift.py uses both), the
-# headless desktop, the DirectPlay for LAN games and the shared presenter,
-# all in pcrecomp main.
+# headless desktop, the DirectPlay for LAN games, the shared presenter and
+# the SteamStub remover, all in pcrecomp main.
 $need = @(
   @('MSVC exception frames (eh32.frame)', 'tools\lift\eh32.py', 'def frame('),
   @('the extent walk with seeds (generate.py)', 'tools\lift\generate.py', 'seeds=()'),
   @('the headless desktop', 'runtime\native32\native32.c', 'native32_headless'),
   @('the DirectPlay (dplay32)', 'runtime\native32\dplay32.c', 'dplay32_create_iid'),
-  @('the shared presenter (runtime/present)', 'cmake\pcrecomp_present.cmake', 'function(pcrecomp_present'))
+  @('the shared presenter (runtime/present)', 'cmake\pcrecomp_present.cmake', 'function(pcrecomp_present'),
+  @('the SteamStub remover', 'tools\drm\steamstub.py', 'V3_COPY_LOOP'))
 function Missing { @($need | Where-Object {
   $f = Join-Path $Toolkit $_[1]
   -not ((Test-Path $f) -and (Select-String -Path $f -Pattern $_[2] -SimpleMatch -Quiet)) } | ForEach-Object { $_[0] }) }
@@ -178,6 +222,9 @@ Say "  C compiler: $(Find-VS)"
 
 if ($CloneCampaigns) {
   Step 2 "Checking your installation and staging a private working copy"
+  $Game = Find-Game
+  if (-not $Game) { Fail "Clone Campaigns wasn't found. Give its Game folder (with battlegrounds_x1.exe) with -GameDir." }
+  Say "  The installed game: $Game"
   Run "Preparing Clone Campaigns" ($pyargs + @('tools\stage_cc.py', $Game, $OutputDir))
   $WorkDir = Join-Path $OutputDir 'work'
   $Catalog = Join-Path $WorkDir 'functions.json'
@@ -221,25 +268,19 @@ Step 2 "Copying your copy of Galactic Battlegrounds into game\"
 # game\ is the installed game (Battlegrounds.exe beside Data\GENIE.DAT). Disc 2,
 # the play disc (Game\Avi), stays in a CD-ROM drive: the real disc, or its
 # image mounted. The game checks for it each time it starts.
-function Is-Game($d) { $d -and (Test-Path (Join-Path $d 'Battlegrounds.exe')) -and (Test-Path (Join-Path $d 'Data\GENIE.DAT')) }
 function Is-Disc2($d) { $d -and (Test-Path (Join-Path $d 'Game\Avi')) -and -not (Test-Path (Join-Path $d 'GameData')) }
 if ((Is-Game 'game') -and (Test-Path 'work\Battlegrounds.exe') -and -not $Force) {
   Say "  game\ is already there (skipping)."
 } else {
-  $Game = $Game.Trim('"', ' ')
-  if (-not $Game) {
-    foreach ($d in @("${env:ProgramFiles(x86)}\LucasArts\Star Wars Galactic Battlegrounds\Game",
-                     "$env:ProgramFiles\LucasArts\Star Wars Galactic Battlegrounds\Game")) {
-      if (Is-Game $d) { $Game = $d; Say "  Found the installed game in $Game"; break }
-    }
-  }
+  $Game = Find-Game
+  if ($Game) { Say "  The installed game: $Game" }
   if (-not $Game -and $Yes) { Fail "the installed game wasn't found. Give its Game folder with -GameDir." }
   while (-not $Game) {
-    $Game = (Read-Host "  Where is the installed game? Its Game folder (with Battlegrounds.exe)").Trim('"', ' ')
+    $Game = Game-In (Read-Host "  Where is the installed game? Its Game folder (with Battlegrounds.exe)").Trim('"', ' ')
+    if (-not $Game) { Say "  No Battlegrounds.exe with Data\GENIE.DAT beside it in that folder." 'Yellow' }
   }
-  if (-not (Is-Game $Game)) { Fail "$Game has no Battlegrounds.exe with Data\GENIE.DAT beside it. Install the game from disc 1 and point Setup at its Game folder." }
   New-Item -ItemType Directory -Force game, work | Out-Null
-  Say "  Copying the installed game (about 500 MB)..."
+  Say "  Copying the installed game (500 to 800 MB)..."
   Copy-Item -Recurse -Force (Join-Path $Game '*') game\
 }
 
@@ -261,12 +302,17 @@ if ((Stamp) -ne 0x3C03FD69) {
   Copy-Item -Force 'work\patch\Common\Game\Data\GENIE.DAT' game\Data\
   if ((Stamp) -ne 0x3C03FD69) { Fail "the update did not give the v1.1 Battlegrounds.exe. Is it the US English BGUpdate1_1.exe?" }
 }
-Copy-Item -Force game\Battlegrounds.exe work\
+# Steam's edition is v1.1 in a SteamStub wrapper: work\ gets the program from
+# inside it. That program has no disc check, so it needs no disc 2.
+Run "Preparing Battlegrounds.exe" ($pyargs + @('tools\stage_cc.py', '--image', 'game\Battlegrounds.exe', 'work\Battlegrounds.exe'))
+$Steam = (Get-FileHash game\Battlegrounds.exe).Hash -ne (Get-FileHash work\Battlegrounds.exe).Hash
 
 $Cd = $null
 foreach ($d in (Get-PSDrive -PSProvider FileSystem)) { if (Is-Disc2 $d.Root) { $Cd = $d.Root; break } }
 if ($Cd -and -not $PlayDisc) {
   Say "  Disc 2 is in $Cd."
+} elseif ($Steam -and -not $PlayDisc) {
+  Say "  This is the Steam edition: it needs no disc."
 } else {
   $Cd = $PlayDisc.Trim('"', ' ')
   if (-not $Cd -and $Yes) { Fail "disc 2 (the play disc) wasn't found. Put it in the drive, or give its .iso or .cue with -PlayDisc." }
@@ -316,7 +362,7 @@ $s.WorkingDirectory = $Root
 $s.IconLocation = (Join-Path $Root 'game\Battlegrounds.exe') + ',0'
 $s.Save()
 Say "  $lnk"
-Say "  The CD check passes with disc 2 in the drive or its image mounted (double-click the .iso after a restart)." 'Yellow'
+if (-not $Steam) { Say "  The CD check passes with disc 2 in the drive or its image mounted (double-click the .iso after a restart)." 'Yellow' }
 
 if (-not (Test-Path $lnk)) { Fail "the shortcut was not made." }
 Write-Host ""

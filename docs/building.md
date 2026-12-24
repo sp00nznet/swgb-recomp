@@ -15,16 +15,20 @@ Wine route has not been tried; `setup.sh` says so and stops.
 
 Start from your installed `Game` folder with the base and expansion data,
 both language DLLs and `battlegrounds_x1.exe` v1.1 (32-bit x86, PE timestamp
-`0x3CF57142`, entry RVA `0x236601`). Use the same Windows tools as for the
-base game. From a command prompt in this repository, give setup a new
-directory outside both the installation and the source tree. Setup stops at
-a copy that Steam still wraps. Use the game's own program: a widescreen
+`0x3CF57142`, entry RVA `0x236601`). The [Steam edition](#the-steam-edition)
+is one. Use the same Windows tools as for the base game. From a command
+prompt in this repository, give setup a new directory outside both the
+installation and the source tree. Use the game's own program: a widescreen
 mod's copy can carry the same timestamp, but the lift is for the original
 code.
 
 ```bat
-Setup.cmd -CloneCampaigns -GameDir "D:\Games\SWGB\Game" -OutputDir "D:\SWGB-CC"
+Setup.cmd -CloneCampaigns -OutputDir "D:\SWGB-CC"
+Setup.cmd -CloneCampaigns -OutputDir "D:\SWGB-CC" -GameDir "D:\Games\SWGB\Game"
 ```
+
+Without `-GameDir`, setup looks for the disc's usual folder, then in your
+Steam libraries.
 
 Setup copies the game, catalogs the expansion, lifts it and builds a
 separate host. It leaves `Clone Campaigns.lnk` in the output directory.
@@ -55,12 +59,27 @@ and six-civilization layout, so they stay disabled here. Expansion LAN
 play remains unverified. See [testing](testing.md#clone-campaigns) for
 the campaign smoke test.
 
+## The Steam edition
+
+Steam's *Star Wars: Galactic Battlegrounds Saga* has both programs, at v1.1,
+each in Steam's DRM (SteamStub 3.x): the code is encrypted until Steam starts
+it. Setup finds the game in your Steam libraries, copies it, and takes the
+wrapper off your copy with pcrecomp's `tools/drm/steamstub.py`, which reads
+the file and runs nothing. The Steam folder is only read, and the
+result stays in the private `work\`; don't share it. What comes out must
+have the timestamp and entry point of v1.1, or setup stops; it also stops at
+a wrapper it does not know.
+
+The base program inside differs from the disc's v1.1 by three bytes of code,
+in its disc check: it needs no disc 2. The Steam edition has no `Avi` folder,
+so the movies the base game reads from disc 2 are not there.
+
 ## Step by step
 
 Prerequisites: Windows 10 or 11; Python 3.10+ (`py -3 --version` should say
 `Python 3.1x`; if `python` opens the Microsoft Store, that is the Store alias:
 use `py -3` or turn the alias off in Settings); `py -3 -m pip install
-capstone`; Visual Studio 2022 or its Build Tools with "Desktop development
+capstone` (for the Steam edition also `pefile cryptography`); Visual Studio 2022 or its Build Tools with "Desktop development
 with C++" (CMake and Ninja come with it); ffmpeg on `PATH` for `--record`.
 
 1. Fetch the toolkit beside this folder:
@@ -79,8 +98,11 @@ with C++" (CMake and Ninja come with it); ffmpeg on `PATH` for `--record`.
    copy work\patch\Common\Game\Data\GENIE.DAT game\Data\
    ```
    Expected: `unpacked the v1.1 update into work\patch`.
-4. `copy game\Battlegrounds.exe work\`, then catalog it (about ten minutes):
+4. Put the program to lift in `work\` (a copy, or what is inside Steam's
+   wrapper), then catalog it (about ten minutes):
    ```
+   mkdir work
+   py -3 tools\stage_cc.py --image game\Battlegrounds.exe work\Battlegrounds.exe
    py -3 ..\pcrecomp\tools\disasm\disasm32.py work\Battlegrounds.exe -o work\functions.json
    ```
    Expected, at the end: `Functions: 14272` and `Wrote work/functions.json`.
@@ -172,7 +194,9 @@ fullscreen=0
 
 `build.cmd` configures CMake with Ninja for 32-bit MSVC and builds
 `build\swgbrecomp.exe`. `-DGEN_OPT=/Od` (in `CMAKE_ARGS`) compiles the
-generated C unoptimized, much faster; the default is `/O1`. On a
+generated C unoptimized, much faster; the default is `/O1`. With MSVC, `/Od`
+is good for the menus only: a skirmish crashes in the sprite blitter when a
+building is about to be placed. `/O1`, and clang-cl's `/Od`, do not. On a
 [netlab](https://github.com/sp00nznet/netlab) farm:
 `netlab build swgb-recomp` (recipe `projects/swgb-recomp.env`, `/Od`), which
 lands the build in `build-farm\`.

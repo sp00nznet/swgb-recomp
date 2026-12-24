@@ -3,6 +3,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 if __package__:
     from . import stage_cc
@@ -86,11 +87,34 @@ class StageTests(unittest.TestCase):
                 stage_cc.stage(self.game, self.root)
             self.assertFalse(self.root.exists())
 
-    def test_say_when_steam_still_wraps_the_copy(self):
-        self.exe.write_bytes(image(0x3CF57142, 0x3B12F0, b'.bind'))
+    def unwraps_to(self, data):
+        def fake(src, dst):
+            if data:
+                Path(dst).write_bytes(data)
+            return bool(data)
+        return mock.patch.object(stage_cc, 'unwrap', fake)
+
+    def test_unwrap_steams_copy_into_work_only(self):
+        wrapped = bytes(image(0x3CF57142, 0x3B12F0, b'.bind'))
+        self.exe.write_bytes(wrapped)
+        plain = bytes(image(0x3CF57142, 0x236601))
+        with self.unwraps_to(plain):
+            for _ in ('stage', 'resume'):
+                stage_cc.stage(self.game, self.root)
+                self.assertEqual((self.root / 'work' / stage_cc.EXE).read_bytes(), plain)
+                self.assertEqual((self.root / 'game' / stage_cc.EXE).read_bytes(), wrapped)
+                self.assertEqual(self.exe.read_bytes(), wrapped)
         with self.assertRaisesRegex(SystemExit, 'Steam still wraps'):
-            stage_cc.stage(self.game, self.root)
-        self.assertFalse(self.root.exists())
+            stage_cc.check_image(self.exe, True)
+
+    def test_refuse_unknown_wrapper_or_wrong_build_inside(self):
+        self.exe.write_bytes(image(0x3CF57142, 0x3B12F0, b'.bind'))
+        for inside, why in ((None, 'could not undo'),
+                            (image(0x3CF57142, 0x232881), 'unsupported build'),
+                            (self.exe.read_bytes(), 'Steam still wraps')):
+            with self.subTest(why), self.unwraps_to(inside), self.assertRaisesRegex(SystemExit, why):
+                stage_cc.stage(self.game, self.root)
+            self.assertFalse(self.root.exists())
 
 
 if __name__ == '__main__':

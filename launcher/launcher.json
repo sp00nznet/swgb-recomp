@@ -6,8 +6,9 @@
     "windows": "The build takes 30 minutes or more and about 8 GB. Python and the Visual Studio Build Tools are installed if they are missing. It reaches the main menu and a random-map skirmish."
   },
   "game": {
-    "name": "Star Wars: Galactic Battlegrounds (US, installed Game folder)",
-    "files": ["Battlegrounds.exe|battlegrounds.exe"]
+    "name": "Star Wars: Galactic Battlegrounds (US discs or Steam, the installed Game folder)",
+    "files": ["Battlegrounds.exe|battlegrounds.exe"],
+    "steam": "STAR WARS - Galactic Battlegrounds Saga/Game"
   },
   "sources": [{ "repo": "sp00nznet/pcrecomp", "ref": "main", "dir": "pcrecomp" }],
   "setup": {

@@ -9,6 +9,11 @@ versions follow [SemVer](https://semver.org/).
 - Opt-in Windows build for Clone Campaigns v1.1, with a separate working
   copy, executable, configuration and [headless checks](docs/testing.md#clone-campaigns).
   — *[@CodaLilitari](https://github.com/CodaLilitari)* (#8)
+- The Steam edition, both programs: Setup finds it in the Steam libraries and
+  takes the SteamStub wrapper off its own copy with pcrecomp's
+  `steamstub.py`, then checks for v1.1 as before. The Steam folder is only
+  read. The base game's Setup asks for no disc 2 there: that program has no
+  disc check ([docs](docs/building.md#the-steam-edition)).
 - High resolution and widescreen (`docs/hires.md`): any size from 1024x720
   to 4096x4096 (`--res WxH`, `--res screen`, or `resolution=` in
   `swgbrecomp.ini`), more of the map on screen. The game lays out and draws

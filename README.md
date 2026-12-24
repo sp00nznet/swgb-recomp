@@ -11,9 +11,9 @@ its `main` branch, and following
 its house style: layout, command line, conformance harness, headless mode.
 
 **Clone Campaigns** has a [separate Windows build](docs/building.md#clone-campaigns)
-for an installed copy with `battlegrounds_x1.exe` v1.1. It uses the game's
-own resolutions. The remaster features and setup below describe the base
-game, which remains the default.
+for an installed copy with `battlegrounds_x1.exe` v1.1, the Steam edition
+included. It uses the game's own resolutions. The remaster features and setup
+below describe the base game, which remains the default.
 
 ![The main menu, drawn by the recompiled game](docs/screenshots/main-menu.png)
 
@@ -47,28 +47,32 @@ plain window.
 
 ## Getting Started
 
-You need **your own copy**: the US release on two discs (disc 1 installs,
-disc 2 is the play disc), and LucasArts' v1.1 update `BGUpdate1_1.exe` if
-your install is v1.0. Nothing from the game is in this repository or
-downloaded for you; everything is built on your machine from your copy.
-The CD check passes with disc 2 in the drive or your disc 2 image mounted.
+You need **your own copy**: the
+[Steam edition](docs/building.md#the-steam-edition) (the *Saga*), or the US
+release on two discs (disc 1 installs, disc 2 is the play disc) and
+LucasArts' v1.1 update `BGUpdate1_1.exe` if your install is v1.0. Nothing from the game is
+in this repository or downloaded for you; everything is built on your machine
+from your copy.
+The disc release's CD check passes with disc 2 in the drive or your disc 2
+image mounted; the Steam edition needs no disc.
 
 ### The setup scripts
 
-1. Install the game from disc 1 the usual way (or copy an installed `Game`
-   folder from another PC).
+1. Install the game from Steam, or from disc 1 the usual way (or copy an
+   installed `Game` folder from another PC).
 2. Download this repository (the green **Code** button, then **Download
    ZIP**) and unzip it somewhere with 8 GB free.
 3. Windows: double-click **`Setup.cmd`**. Linux and macOS are not supported
    yet; `./setup.sh` says so and stops.
 4. Play with **`Galactic Battlegrounds`** in that folder.
 
-The script checks for Python 3.10+, `capstone`, the pcrecomp toolkit (cloned
-beside this folder if it is missing) and
-Visual Studio 2022's C++ tools, and asks before installing any of them. It
-asks where the installed `Game` folder, disc 2 (a drive, `.iso` or `.cue`) and `BGUpdate1_1.exe` are (it
-looks first; `-GameDir`, `-PlayDisc`, `-PatchExe` and `-Yes` skip the
-questions), then catalogs, lifts and builds. The build is 4M lines of C and
+The script checks for Python 3.10+, three Python packages (`capstone`,
+`pefile`, `cryptography`), the pcrecomp toolkit (cloned beside this folder if
+it is missing) and Visual Studio 2022's C++ tools, and asks before installing
+any of them. It asks where the installed `Game` folder, disc 2 (a drive,
+`.iso` or `.cue`) and `BGUpdate1_1.exe` are (it looks first; `-GameDir`, `-PlayDisc`, `-PatchExe` and `-Yes` skip the
+questions), takes Steam's DRM off its own copy of the program if there is any
+(the Steam folder is only read), then catalogs, lifts and builds. The build is 4M lines of C and
 takes 30 minutes or more. A rerun skips finished steps, and the details go to
 `setup.log`. Building by hand and the command line are in
 **[docs/building.md](docs/building.md)**.
@@ -83,7 +87,7 @@ played to a finish.
 
 | Stage | State |
 |---|---|
-| The build | `Battlegrounds.exe` **v1.1** (LucasArts' `BGUpdate1_1.exe` over the US CD), PE stamp `0x3C03FD69` (2001-11-28), MSVC6 C++, DirectDraw 8-bit, DirectPlay, no relocations, no copy protection. Other builds are refused by `run_lift.py` |
+| The build | `Battlegrounds.exe` **v1.1** (LucasArts' `BGUpdate1_1.exe` over the US CD), PE stamp `0x3C03FD69` (2001-11-28), MSVC6 C++, DirectDraw 8-bit, DirectPlay, no relocations, no copy protection; or the Steam edition's, unwrapped by Setup. Other builds are refused by `run_lift.py` |
 | Function catalog (`disasm32`, pcrecomp) | 14,272 functions, 95.6% of the code range, plus 44 seeds in `run_lift.py` (the `THIS_COD` blitter's jump tables) |
 | Lift (`run_lift.py --all`) | 14,299 functions, 0 lift errors, 4.0M lines of C; a fix and the remaster's hooks are patches over it, never edits to the C |
 | Exception handling | 702 C++ frames (488 of the 489 with a frame are frame-pointer-omitted) and 14 `__try` frames in the CRT, lifted with landing pads by pcrecomp's MSVC EH support ([docs/exceptions.md](docs/exceptions.md)) |
@@ -99,7 +103,7 @@ played to a finish.
 | Sound | DirectSound and the mixer are the real ones; test runs are muted |
 | Headless mode | `--headless --record out.mp4`: a private desktop (pcrecomp `native32_headless`), nothing on the user's screens, frames piped to ffmpeg; muted. Run it in a logged-on session ([docs/testing.md](docs/testing.md)) |
 | Conformance harness | **5/5** milestones: boot, `genie.dat` inflated, 800x600x8 with 100 frames, the main menu, the Exit button ([docs/testing.md](docs/testing.md)) |
-| Setup.cmd | tested from a fresh clone (2026-11-12): catalog, lift, the full build and the shortcut; the conformance harness 5/5 on that build |
+| Setup.cmd | tested from a fresh copy of the source (2026-12-23) on the disc release and on the Steam edition, both programs: catalog, lift, the full build and the shortcut; the conformance harness 5/5 on each build, and a skirmish started |
 | Linux, macOS | not yet (`setup.sh` says so) |
 
 ## Screenshots
